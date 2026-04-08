@@ -11,7 +11,12 @@ const lectureSchema = new mongoose.Schema({
 const moduleSchema = new mongoose.Schema({
     title: String,
     duration: String,
-    lectures: [lectureSchema]
+    lectures: [lectureSchema],
+    quiz: [{
+        question: String,
+        options: [String],
+        correctAnswer: Number // Index of the correct option
+    }]
 });
 
 const courseSchema = new mongoose.Schema({

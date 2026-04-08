@@ -15,10 +15,21 @@ const CertificateManager = () => {
     const [selectedCourseId, setSelectedCourseId] = useState('');
     const [certificateFile, setCertificateFile] = useState(null);
     const [uploading, setUploading] = useState(false);
+    const [studentSearch, setStudentSearch] = useState('');
+    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
     // Fetch Users
     useEffect(() => {
         fetchUsers();
+
+        // Click outside listener for dropdown
+        const handleClickOutside = (e) => {
+            if (!e.target.closest('.student-selector')) {
+                setIsDropdownOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
     const resetModal = () => {
@@ -26,6 +37,8 @@ const CertificateManager = () => {
         setSelectedUser(null);
         setSelectedCourseId('');
         setCertificateFile(null);
+        setStudentSearch('');
+        setIsDropdownOpen(false);
     };
 
     useEffect(() => {
@@ -43,7 +56,10 @@ const CertificateManager = () => {
 
     const fetchUsers = async () => {
         try {
-            const res = await fetch('http://localhost:5000/api/users');
+            const token = localStorage.getItem('token');
+            const res = await fetch('http://localhost:5000/api/users', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
             if (res.ok) {
                 const data = await res.json();
                 setUsers(data);
@@ -61,8 +77,10 @@ const CertificateManager = () => {
         formData.append('file', file);
 
         try {
+            const token = localStorage.getItem('token');
             const response = await fetch('http://localhost:5000/api/upload', {
                 method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
             });
 
@@ -97,9 +115,13 @@ const CertificateManager = () => {
             }
 
             // 2. Call Issue API
+            const token = localStorage.getItem('token');
             const res = await fetch('http://localhost:5000/api/certificates/issue', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify({
                     userId: selectedUser._id,
                     courseId: selectedCourseId,
@@ -175,6 +197,69 @@ const CertificateManager = () => {
                 </div>
 
                 <div className="overflow-x-auto">
+                    {/* Pending Requests Section */}
+                    {(() => {
+                        const pendingRequests = filteredUsers.flatMap(user => {
+                            const pending = user.enrolledCourses?.filter(c => c.certificateStatus === 'Pending') || [];
+                            return pending.map(enrollment => ({ user, enrollment }));
+                        });
+
+                        if (pendingRequests.length > 0) {
+                            return (
+                                <div className="mb-8">
+                                    <h4 className="px-6 py-4 text-[#A3D861] font-bold border-b border-white/10 flex items-center gap-2">
+                                        <Award size={18} /> Pending Requests ({pendingRequests.length})
+                                    </h4>
+                                    <table className="w-full text-left border-collapse">
+                                        <thead>
+                                            <tr className="border-b border-white/10 text-gray-400 text-xs uppercase tracking-wider">
+                                                <th className="p-6 font-medium">Student</th>
+                                                <th className="p-6 font-medium">Course</th>
+                                                <th className="p-6 font-medium">Status</th>
+                                                <th className="p-6 font-medium text-right">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-white/5 bg-[#A3D861]/5">
+                                            {pendingRequests.map(({ user, enrollment }, idx) => (
+                                                <tr key={`pending-${user._id}-${idx}`} className="hover:bg-white/5 transition-colors">
+                                                    <td className="p-6">
+                                                        <div className="font-bold text-white">{user.fullName}</div>
+                                                        <div className="text-xs text-gray-500">{user.email}</div>
+                                                    </td>
+                                                    <td className="p-6 text-gray-300">
+                                                        {enrollment.course?.title || 'Unknown Course'}
+                                                    </td>
+                                                    <td className="p-6">
+                                                        <span className="px-2 py-1 rounded text-xs font-bold bg-yellow-500/20 text-yellow-500 border border-yellow-500/30">
+                                                            Pending Review
+                                                        </span>
+                                                    </td>
+                                                    <td className="p-6 text-right">
+                                                        <button
+                                                            onClick={() => {
+                                                                setSelectedUser(user);
+                                                                setSelectedCourseId(enrollment.course?._id || enrollment.course);
+                                                                setIsModalOpen(true);
+                                                            }}
+                                                            className="px-3 py-1.5 bg-[#A3D861] text-black text-xs font-bold rounded hover:bg-[#A3D861]/80 transition-colors"
+                                                        >
+                                                            Issue Now
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            );
+                        }
+                        return null;
+                    })()}
+
+                    {/* Issued Certificates Section */}
+                    <h4 className="px-6 py-4 text-white font-bold border-b border-t border-white/10 bg-[#0a0f1a]">
+                        Issued History
+                    </h4>
                     <table className="w-full text-left border-collapse">
                         <thead>
                             <tr className="border-b border-white/10 text-gray-400 text-xs uppercase tracking-wider">
@@ -255,23 +340,64 @@ const CertificateManager = () => {
 
                         <form onSubmit={handleIssueCertificate} className="space-y-4">
                             {/* User Selection */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-400 mb-1">Select Student</label>
-                                <select
-                                    className="w-full bg-[#050a14] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-[#A3D861]"
-                                    onChange={(e) => {
-                                        const user = users.find(u => u._id === e.target.value);
-                                        setSelectedUser(user);
-                                        setSelectedCourseId(''); // Reset course
-                                    }}
-                                    value={selectedUser?._id || ''}
-                                    required
-                                >
-                                    <option value="">-- Choose Student --</option>
-                                    {users.map(u => (
-                                        <option key={u._id} value={u._id}>{u.fullName} ({u.email})</option>
-                                    ))}
-                                </select>
+                            <div className="relative student-selector">
+                                <label className="block text-sm font-medium text-gray-400 mb-1">Search & Select Student</label>
+                                <div className="relative">
+                                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                                    <input
+                                        type="text"
+                                        placeholder="Search student by name or email..."
+                                        className="w-full bg-[#050a14] border border-white/10 rounded-lg pl-10 pr-4 py-3 text-white focus:outline-none focus:border-[#A3D861]"
+                                        value={selectedUser ? selectedUser.fullName : studentSearch}
+                                        onChange={(e) => {
+                                            setStudentSearch(e.target.value);
+                                            setSelectedUser(null);
+                                            setIsDropdownOpen(true);
+                                        }}
+                                        onFocus={() => setIsDropdownOpen(true)}
+                                    />
+                                    {selectedUser && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedUser(null);
+                                                setStudentSearch('');
+                                            }}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                                        >
+                                            ✕
+                                        </button>
+                                    )}
+                                </div>
+
+                                {isDropdownOpen && !selectedUser && (
+                                    <div className="absolute z-[110] left-0 right-0 mt-2 bg-[#0a0f1a] border border-white/10 rounded-xl overflow-y-auto max-h-60 shadow-2xl">
+                                        {users.filter(u =>
+                                            u.fullName?.toLowerCase().includes(studentSearch.toLowerCase()) ||
+                                            u.email?.toLowerCase().includes(studentSearch.toLowerCase())
+                                        ).map(u => (
+                                            <div
+                                                key={u._id}
+                                                className="px-4 py-3 hover:bg-white/5 cursor-pointer flex flex-col border-b border-white/5 last:border-0"
+                                                onClick={() => {
+                                                    setSelectedUser(u);
+                                                    setSelectedCourseId('');
+                                                    setIsDropdownOpen(false);
+                                                    setStudentSearch(u.fullName);
+                                                }}
+                                            >
+                                                <span className="text-white font-medium">{u.fullName}</span>
+                                                <span className="text-gray-500 text-xs">{u.email}</span>
+                                            </div>
+                                        ))}
+                                        {users.filter(u =>
+                                            u.fullName?.toLowerCase().includes(studentSearch.toLowerCase()) ||
+                                            u.email?.toLowerCase().includes(studentSearch.toLowerCase())
+                                        ).length === 0 && (
+                                                <div className="px-4 py-3 text-gray-500 text-sm">No students found</div>
+                                            )}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Course Selection (dependent on user) */}

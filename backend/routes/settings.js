@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Setting = require('../models/Setting');
+const { protect, admin } = require('../middleware/auth');
 
 // Get system announcement
 router.get('/announcement', async (req, res) => {
@@ -13,7 +14,7 @@ router.get('/announcement', async (req, res) => {
 });
 
 // Update system announcement
-router.put('/announcement', async (req, res) => {
+router.put('/announcement', protect, admin, async (req, res) => {
     try {
         const { message } = req.body;
         const setting = await Setting.findOneAndUpdate(
@@ -38,7 +39,7 @@ router.get('/hero-image', async (req, res) => {
 });
 
 // Update Hero Image
-router.put('/hero-image', async (req, res) => {
+router.put('/hero-image', protect, admin, async (req, res) => {
     try {
         const { url } = req.body;
         const setting = await Setting.findOneAndUpdate(

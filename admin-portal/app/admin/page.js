@@ -37,12 +37,15 @@ export default function AdminPage() {
     useEffect(() => {
         const fetchData = async () => {
             try {
+                const token = localStorage.getItem('token');
+                const headers = { 'Authorization': `Bearer ${token}` };
+
                 const [usersRes, coursesRes, settingsRes, instructorsRes, heroRes] = await Promise.all([
-                    fetch('http://localhost:5000/api/users'),
-                    fetch('http://localhost:5000/api/courses'),
-                    fetch('http://localhost:5000/api/settings/announcement'),
-                    fetch('http://localhost:5000/api/instructors'),
-                    fetch('http://localhost:5000/api/settings/hero-image')
+                    fetch('http://localhost:5000/api/users', { headers }),
+                    fetch('http://localhost:5000/api/courses', { headers }),
+                    fetch('http://localhost:5000/api/settings/announcement', { headers }),
+                    fetch('http://localhost:5000/api/instructors', { headers }),
+                    fetch('http://localhost:5000/api/settings/hero-image', { headers })
                 ]);
 
                 if (usersRes.ok) {
@@ -78,9 +81,13 @@ export default function AdminPage() {
 
     const handleBroadcast = async () => {
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('http://localhost:5000/api/settings/announcement', {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify({ message: announcement })
             });
 
@@ -107,9 +114,11 @@ export default function AdminPage() {
         formData.append('file', file);
 
         try {
+            const token = localStorage.getItem('token');
             // 1. Upload File
             const uploadRes = await fetch('http://localhost:5000/api/upload', {
                 method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
             });
 
@@ -120,7 +129,10 @@ export default function AdminPage() {
                 // 2. Update Setting
                 const settingRes = await fetch('http://localhost:5000/api/settings/hero-image', {
                     method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
                     body: JSON.stringify({ url: imageUrl })
                 });
 
@@ -185,8 +197,10 @@ export default function AdminPage() {
         formData.append('file', file);
 
         try {
+            const token = localStorage.getItem('token');
             const response = await fetch('http://localhost:5000/api/upload', {
                 method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
             });
 
@@ -212,9 +226,13 @@ export default function AdminPage() {
 
             const method = instructorToEdit ? 'PUT' : 'POST';
 
+            const token = localStorage.getItem('token');
             const res = await fetch(url, {
                 method: method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify(instructorForm)
             });
 
@@ -253,8 +271,10 @@ export default function AdminPage() {
     const handleDeleteInstructor = async (id) => {
         if (!window.confirm('Are you sure you want to delete this instructor?')) return;
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch(`http://localhost:5000/api/instructors/${id}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
             });
 
             if (res.ok) {
@@ -331,7 +351,7 @@ export default function AdminPage() {
                     </div>
                 );
             case 'users':
-                return <UserTable users={users} onEditUser={handleEditUserClick} />;
+                return <UserTable users={users} onEditUser={handleEditUserClick} onDeleteUser={(id) => setUsers(prev => prev.filter(u => u._id !== id))} />;
             case 'instructors':
                 return (
                     <div className="space-y-6">

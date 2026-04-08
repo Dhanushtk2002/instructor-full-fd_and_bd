@@ -10,6 +10,13 @@ const userSchema = new mongoose.Schema({
         required: true,
         unique: true
     },
+    resetToken: String,
+    resetTokenExpiry: Date,
+    // Gamification fields
+    achievements: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Achievement' }],
+    currentStreak: { type: Number, default: 0 },
+    longestStreak: { type: Number, default: 0 },
+    lastActivityDate: { type: Date },
     mobile: {
         type: String,
         required: true
@@ -47,6 +54,11 @@ const userSchema = new mongoose.Schema({
     lastLogin: {
         type: Date,
         default: Date.now
+    },
+    role: {
+        type: String,
+        enum: ['student', 'admin'],
+        default: 'student'
     },
     activityLog: [
         {

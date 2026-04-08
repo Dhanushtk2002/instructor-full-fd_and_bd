@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Save, User, Mail, Phone, Lock, Eye, EyeOff } from 'lucide-react';
+import { X, Save, User, Mail, Phone, Lock, Eye, EyeOff, Plus, Video } from 'lucide-react';
 
 const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
     const [formData, setFormData] = useState({
@@ -12,9 +12,32 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
     });
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [uploadingLectures, setUploadingLectures] = useState({}); // Tracking upload status per lecture
 
     const [availableCourses, setAvailableCourses] = useState([]);
     const [selectedCourseId, setSelectedCourseId] = useState('');
+
+    const handleFileUpload = async (file) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch('http://localhost:5000/api/upload', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+                body: formData
+            });
+            if (response.ok) {
+                const data = await response.json();
+                return data.url;
+            } else {
+                console.error('Upload failed');
+            }
+        } catch (error) {
+            console.error('Error uploading file:', error);
+        }
+        return null;
+    };
 
     useEffect(() => {
         if (userToEdit) {
@@ -26,10 +49,12 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
             });
         }
 
-        // Fetch all courses for the dropdown
         const fetchCourses = async () => {
             try {
-                const res = await fetch('http://localhost:5000/api/courses');
+                const token = localStorage.getItem('token');
+                const res = await fetch('http://localhost:5000/api/courses', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
                 if (res.ok) {
                     const data = await res.json();
                     setAvailableCourses(data);
@@ -55,9 +80,13 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         if (!selectedCourseId) return;
         setLoading(true);
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('http://localhost:5000/api/enroll', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify({ userId: userToEdit._id, courseId: selectedCourseId })
             });
             if (res.ok) {
@@ -82,9 +111,13 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         if (!confirm('Are you sure you want to remove this course?')) return;
         setLoading(true);
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('http://localhost:5000/api/unenroll', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify({ userId: userToEdit._id, courseId })
             });
             if (res.ok) {
@@ -105,10 +138,12 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         e.preventDefault();
         setLoading(true);
         try {
+            const token = localStorage.getItem('token');
             const response = await fetch(`http://localhost:5000/api/users/${userToEdit._id}`, {
                 method: 'PUT',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
                 },
                 body: JSON.stringify(formData)
             });
@@ -269,52 +304,98 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
                                                                                     </div>
                                                                                 </div>
 
-                                                                                {/* Video URL Input */}
-                                                                                <div className="flex gap-2">
-                                                                                    <input
-                                                                                        type="text"
-                                                                                        placeholder="Video URL (YouTube/Vimeo)"
-                                                                                        defaultValue={lecture.videoUrl || ''}
-                                                                                        className="flex-1 bg-black/40 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#A3D861]"
-                                                                                        id={`video-input-${course._id}-${mIdx}-${lIdx}`}
-                                                                                    />
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={async () => {
-                                                                                            const input = document.getElementById(`video-input-${course._id}-${mIdx}-${lIdx}`);
-                                                                                            const newUrl = input.value;
+                                                                                {/* Video Upload & Preview */}
+                                                                                <div className="mt-2 space-y-2">
+                                                                                    {lecture.videoUrl ? (
+                                                                                        <div className="relative group">
+                                                                                            <video
+                                                                                                src={lecture.videoUrl}
+                                                                                                controls
+                                                                                                className="w-full h-32 bg-black rounded-lg object-cover border border-white/10"
+                                                                                            />
+                                                                                            <div className="absolute top-2 right-2 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                                                                <label className="p-1.5 bg-[#A3D861] text-black rounded-full hover:bg-[#A3D861]/90 cursor-pointer shadow-lg">
+                                                                                                    <Plus size={14} />
+                                                                                                    <input
+                                                                                                        type="file"
+                                                                                                        accept="video/*"
+                                                                                                        className="hidden"
+                                                                                                        onChange={async (e) => {
+                                                                                                            const file = e.target.files[0];
+                                                                                                            if (!file) return;
 
-                                                                                            // Optimistic UI update or simple alert for now
-                                                                                            const confirmUpdate = confirm(`Update video URL for "${lecture.title}"? This will affect ALL users enrolled in this course.`);
-                                                                                            if (!confirmUpdate) return;
+                                                                                                            const lectureKey = `${course._id}-${mIdx}-${lIdx}`;
+                                                                                                            setUploadingLectures(prev => ({ ...prev, [lectureKey]: true }));
 
-                                                                                            try {
-                                                                                                // Construct new curriculum
-                                                                                                const updatedCurriculum = [...curriculum];
-                                                                                                updatedCurriculum[mIdx].lectures[lIdx].videoUrl = newUrl;
+                                                                                                            const url = await handleFileUpload(file);
+                                                                                                            if (url) {
+                                                                                                                const updatedCurriculum = [...curriculum];
+                                                                                                                updatedCurriculum[mIdx].lectures[lIdx].videoUrl = url;
 
-                                                                                                // API Call to Update Course
-                                                                                                const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
-                                                                                                    method: 'PUT',
-                                                                                                    headers: { 'Content-Type': 'application/json' },
-                                                                                                    body: JSON.stringify({ curriculum: updatedCurriculum })
-                                                                                                });
+                                                                                                                const token = localStorage.getItem('token');
+const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
+                                                                                                                    method: 'PUT',
+                                                                                                                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                                                                                                                    body: JSON.stringify({ curriculum: updatedCurriculum })
+                                                                                                                });
 
-                                                                                                if (res.ok) {
-                                                                                                    alert('Video URL updated successfully!');
-                                                                                                    // Ideally trigger a refresh here
-                                                                                                } else {
-                                                                                                    alert('Failed to update video URL');
-                                                                                                }
-                                                                                            } catch (err) {
-                                                                                                console.error(err);
-                                                                                                alert('Error updating video URL');
-                                                                                            }
-                                                                                        }}
-                                                                                        className="bg-[#A3D861] text-black text-xs font-bold px-2 py-1 rounded hover:bg-[#A3D861]/80 transition-colors"
-                                                                                    >
-                                                                                        Save
-                                                                                    </button>
+                                                                                                                if (res.ok) {
+                                                                                                                    // Update local state by tricking it or relying on parent refresh
+                                                                                                                    alert('Video updated successfully!');
+                                                                                                                    window.location.reload(); // Simple refresh for now to sync
+                                                                                                                }
+                                                                                                            }
+                                                                                                            setUploadingLectures(prev => ({ ...prev, [lectureKey]: false }));
+                                                                                                        }}
+                                                                                                    />
+                                                                                                </label>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    ) : (
+                                                                                        <div className="relative">
+                                                                                            <input
+                                                                                                type="file"
+                                                                                                accept="video/*"
+                                                                                                id={`upload-${course._id}-${mIdx}-${lIdx}`}
+                                                                                                className="hidden"
+                                                                                                onChange={async (e) => {
+                                                                                                    const file = e.target.files[0];
+                                                                                                    if (!file) return;
+
+                                                                                                    const lectureKey = `${course._id}-${mIdx}-${lIdx}`;
+                                                                                                    setUploadingLectures(prev => ({ ...prev, [lectureKey]: true }));
+
+                                                                                                    const url = await handleFileUpload(file);
+                                                                                                    if (url) {
+                                                                                                        const updatedCurriculum = [...curriculum];
+                                                                                                        updatedCurriculum[mIdx].lectures[lIdx].videoUrl = url;
+
+                                                                                                        const token = localStorage.getItem('token');
+const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
+                                                                                                            method: 'PUT',
+                                                                                                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                                                                                                            body: JSON.stringify({ curriculum: updatedCurriculum })
+                                                                                                        });
+
+                                                                                                        if (res.ok) {
+                                                                                                            alert('Video uploaded successfully!');
+                                                                                                            window.location.reload();
+                                                                                                        }
+                                                                                                    }
+                                                                                                    setUploadingLectures(prev => ({ ...prev, [lectureKey]: false }));
+                                                                                                }}
+                                                                                            />
+                                                                                            <label
+                                                                                                htmlFor={`upload-${course._id}-${mIdx}-${lIdx}`}
+                                                                                                className="w-full bg-white/5 border border-dashed border-white/20 rounded-lg py-4 flex flex-col items-center justify-center gap-2 hover:bg-white/10 cursor-pointer transition-all"
+                                                                                            >
+                                                                                                <Video size={20} className="text-gray-500" />
+                                                                                                <span className="text-[10px] text-gray-400">
+                                                                                                    {uploadingLectures[`${course._id}-${mIdx}-${lIdx}`] ? 'Uploading...' : 'Click to upload video'}
+                                                                                                </span>
+                                                                                            </label>
+                                                                                        </div>
+                                                                                    )}
                                                                                 </div>
                                                                             </li>
                                                                         ))}

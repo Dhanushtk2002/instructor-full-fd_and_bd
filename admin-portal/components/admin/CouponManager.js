@@ -24,7 +24,10 @@ const CouponManager = () => {
 
     const fetchCoupons = async () => {
         try {
-            const res = await fetch('http://localhost:5000/api/coupons');
+            const token = localStorage.getItem('token');
+            const res = await fetch('http://localhost:5000/api/coupons', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
             if (res.ok) {
                 const data = await res.json();
                 setCoupons(data);
@@ -39,9 +42,13 @@ const CouponManager = () => {
     const handleCreateCoupon = async (e) => {
         e.preventDefault();
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch('http://localhost:5000/api/coupons', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
                 body: JSON.stringify(formData)
             });
 
@@ -70,8 +77,10 @@ const CouponManager = () => {
         if (!confirm('Are you sure you want to delete this coupon?')) return;
 
         try {
+            const token = localStorage.getItem('token');
             const res = await fetch(`http://localhost:5000/api/coupons/${id}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
             });
             if (res.ok) {
                 fetchCoupons();

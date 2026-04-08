@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
+const { protect, admin } = require('../middleware/auth');
 
 // POST /api/certificates/issue
 // Body: { userId, courseId, certificateUrl }
-router.post('/issue', async (req, res) => {
+router.post('/issue', protect, admin, async (req, res) => {
     const { userId, courseId, certificateUrl } = req.body;
 
     if (!userId || !courseId || !certificateUrl) {

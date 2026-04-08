@@ -19,7 +19,7 @@ const ForgotPasswordPage = () => {
         setSimulatedPassword('');
 
         try {
-            const response = await fetch('http://localhost:5000/api/forgot-password', {
+            const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/forgot-password`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -126,3 +126,7 @@ const ForgotPasswordPage = () => {
 };
 
 export default ForgotPasswordPage;
+
+
+
+

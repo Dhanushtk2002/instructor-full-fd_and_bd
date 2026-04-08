@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, Filter, MoreHorizontal, ChevronLeft, ChevronRight, Edit2 } from 'lucide-react';
+import { Search, Filter, MoreHorizontal, ChevronLeft, ChevronRight, Edit2, Trash2 } from 'lucide-react';
 
-const UserTable = ({ users, onEditUser }) => {
+const UserTable = ({ users, onEditUser, onDeleteUser }) => {
     const [searchTerm, setSearchTerm] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const usersPerPage = 7;
@@ -17,6 +17,30 @@ const UserTable = ({ users, onEditUser }) => {
     const indexOfLastUser = currentPage * usersPerPage;
     const indexOfFirstUser = indexOfLastUser - usersPerPage;
     const currentUsers = filteredUsers.slice(indexOfFirstUser, indexOfLastUser);
+
+    const handleDelete = async (id) => {
+        if (window.confirm('Are you sure you want to remove this student? This action cannot be undone.')) {
+            try {
+                const token = localStorage.getItem('token');
+                const response = await fetch(`http://localhost:5000/api/users/${id}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (response.ok) {
+                    onDeleteUser(id);
+                } else {
+                    const data = await response.json();
+                    alert(data.message || 'Failed to delete user');
+                }
+            } catch (error) {
+                console.error('Error deleting user:', error);
+                alert('An error occurred while deleting the user');
+            }
+        }
+    };
 
     return (
         <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-hidden">
@@ -110,13 +134,22 @@ const UserTable = ({ users, onEditUser }) => {
                                     </span>
                                 </td>
                                 <td className="p-4 pr-6 text-right">
-                                    <button
-                                        onClick={() => onEditUser(user)}
-                                        className="p-2 text-gray-400 hover:text-[#A3D861] transition-colors"
-                                        title="Edit User"
-                                    >
-                                        <Edit2 size={18} />
-                                    </button>
+                                    <div className="flex items-center justify-end gap-2">
+                                        <button
+                                            onClick={() => onEditUser(user)}
+                                            className="p-2 text-gray-400 hover:text-[#A3D861] transition-colors"
+                                            title="Edit User"
+                                        >
+                                            <Edit2 size={18} />
+                                        </button>
+                                        <button
+                                            onClick={() => handleDelete(user._id)}
+                                            className="p-2 text-gray-400 hover:text-red-500 transition-colors"
+                                            title="Remove Student"
+                                        >
+                                            <Trash2 size={18} />
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         ))}

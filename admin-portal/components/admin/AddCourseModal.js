@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Save, Star, Users, BookOpen, Clock, Video, Plus, Trash2 } from 'lucide-react';
+import { X, Save, Star, Users, BookOpen, Clock, Video, Plus, Trash2, HelpCircle, Check } from 'lucide-react';
 
 const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
     const initialFormState = {
@@ -35,7 +35,10 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
             // Fetch instructors
             const fetchInstructors = async () => {
                 try {
-                    const res = await fetch('http://localhost:5000/api/instructors');
+                    const token = localStorage.getItem('token');
+                    const res = await fetch('http://localhost:5000/api/instructors', {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
                     if (res.ok) {
                         const data = await res.json();
                         setInstructors(data);
@@ -77,26 +80,26 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
     };
 
     const handleFileUpload = async (file) => {
+        // ALWAYS use local upload for now (User Request)
         const formData = new FormData();
         formData.append('file', file);
-
         try {
+            const token = localStorage.getItem('token');
             const response = await fetch('http://localhost:5000/api/upload', {
                 method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
             });
-
             if (response.ok) {
                 const data = await response.json();
                 return data.url;
             } else {
                 console.error('Upload failed');
-                return null;
             }
         } catch (error) {
             console.error('Error uploading file:', error);
-            return null;
         }
+        return null;
     };
 
     const onImageUpload = async (e) => {
@@ -136,10 +139,12 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
 
             const method = courseToEdit ? 'PUT' : 'POST';
 
+            const token = localStorage.getItem('token');
             const response = await fetch(url, {
                 method: method,
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
                 },
                 body: JSON.stringify(payload)
             });
@@ -666,6 +671,96 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                                 >
                                                     <Plus size={14} /> Add Lecture
                                                 </button>
+
+                                                {/* Module Quiz Section */}
+                                                <div className="mt-6 pt-6 border-t border-white/5">
+                                                    <div className="flex justify-between items-center mb-4">
+                                                        <h4 className="text-sm font-bold text-[#A3D861] flex items-center gap-2">
+                                                            <HelpCircle size={16} /> Practice Quiz
+                                                        </h4>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const newCurriculum = [...formData.curriculum];
+                                                                if (!newCurriculum[mIdx].quiz) newCurriculum[mIdx].quiz = [];
+                                                                newCurriculum[mIdx].quiz.push({
+                                                                    question: 'New Question',
+                                                                    options: ['', '', '', ''],
+                                                                    correctAnswer: 0
+                                                                });
+                                                                setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
+                                                            }}
+                                                            className="text-xs bg-white/5 border border-white/10 text-white px-2 py-1 rounded hover:bg-white/10 transition-colors"
+                                                        >
+                                                            Add Question
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="space-y-4">
+                                                        {module.quiz && module.quiz.length > 0 ? (
+                                                            module.quiz.map((q, qIdx) => (
+                                                                <div key={qIdx} className="bg-white/5 border border-white/10 rounded-lg p-4 space-y-3">
+                                                                    <div className="flex justify-between items-start gap-3">
+                                                                        <textarea
+                                                                            value={q.question}
+                                                                            onChange={(e) => {
+                                                                                const newCurriculum = [...formData.curriculum];
+                                                                                newCurriculum[mIdx].quiz[qIdx].question = e.target.value;
+                                                                                setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
+                                                                            }}
+                                                                            className="flex-1 bg-transparent text-sm text-white focus:outline-none border-b border-transparent focus:border-[#A3D861]"
+                                                                            placeholder="Question text..."
+                                                                            rows={2}
+                                                                        />
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                const newCurriculum = [...formData.curriculum];
+                                                                                newCurriculum[mIdx].quiz = newCurriculum[mIdx].quiz.filter((_, i) => i !== qIdx);
+                                                                                setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
+                                                                            }}
+                                                                            className="text-gray-500 hover:text-red-400"
+                                                                        >
+                                                                            <Trash2 size={14} />
+                                                                        </button>
+                                                                    </div>
+
+                                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                                        {q.options.map((opt, oIdx) => (
+                                                                            <div key={oIdx} className="flex items-center gap-2 bg-black/20 rounded px-2 py-1.5 border border-white/5">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => {
+                                                                                        const newCurriculum = [...formData.curriculum];
+                                                                                        newCurriculum[mIdx].quiz[qIdx].correctAnswer = oIdx;
+                                                                                        setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
+                                                                                    }}
+                                                                                    className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${q.correctAnswer === oIdx ? 'bg-[#A3D861] border-[#A3D861]' : 'border-white/20 hover:border-white/40'}`}
+                                                                                >
+                                                                                    {q.correctAnswer === oIdx && <Check size={12} className="text-black" />}
+                                                                                </button>
+                                                                                <input
+                                                                                    type="text"
+                                                                                    value={opt}
+                                                                                    onChange={(e) => {
+                                                                                        const newCurriculum = [...formData.curriculum];
+                                                                                        newCurriculum[mIdx].quiz[qIdx].options[oIdx] = e.target.value;
+                                                                                        setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
+                                                                                    }}
+                                                                                    className="flex-1 bg-transparent text-xs text-gray-300 focus:outline-none"
+                                                                                    placeholder={`Option ${oIdx + 1}`}
+                                                                                />
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                </div>
+                                                            ))
+                                                        ) : (
+                                                            <p className="text-xs text-gray-500 italic">No quiz questions added for this module.</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+
                                             </div>
                                         </div>
                                     ))

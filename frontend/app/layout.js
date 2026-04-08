@@ -1,4 +1,4 @@
-import './globals.css'
+﻿import './globals.css'
 import { Inter } from 'next/font/google'
 
 const inter = Inter({ subsets: ['latin'] })
@@ -6,6 +6,9 @@ const inter = Inter({ subsets: ['latin'] })
 export const metadata = {
     title: 'Nim student Course Page',
     description: 'Course enrollment page',
+    icons: {
+        icon: '/Nim Academy.png', // Assuming it's in public folder
+    },
 }
 
 export default function RootLayout({ children }) {
@@ -15,3 +18,7 @@ export default function RootLayout({ children }) {
         </html>
     )
 }
+
+
+
+

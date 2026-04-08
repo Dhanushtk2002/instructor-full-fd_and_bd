@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Instructor = require('../models/Instructor');
+const { protect, admin } = require('../middleware/auth');
 
 // GET all instructors
 router.get('/', async (req, res) => {
@@ -24,7 +25,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create instructor
-router.post('/', async (req, res) => {
+router.post('/', protect, admin, async (req, res) => {
     const instructor = new Instructor({
         name: req.body.name,
         email: req.body.email,
@@ -42,7 +43,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update instructor
-router.put('/:id', async (req, res) => {
+router.put('/:id', protect, admin, async (req, res) => {
     try {
         const instructor = await Instructor.findById(req.params.id);
         if (!instructor) return res.status(404).json({ message: 'Instructor not found' });
@@ -61,7 +62,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE instructor
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', protect, admin, async (req, res) => {
     try {
         const instructor = await Instructor.findById(req.params.id);
         if (!instructor) return res.status(404).json({ message: 'Instructor not found' });

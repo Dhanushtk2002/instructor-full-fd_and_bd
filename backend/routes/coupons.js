@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const Coupon = require('../models/Coupon');
+const { protect, admin } = require('../middleware/auth');
 
 // Get all coupons
-router.get('/', async (req, res) => {
+router.get('/', protect, admin, async (req, res) => {
     try {
         const coupons = await Coupon.find().sort({ createdAt: -1 });
         res.json(coupons);
@@ -13,7 +14,7 @@ router.get('/', async (req, res) => {
 });
 
 // Create a new coupon
-router.post('/', async (req, res) => {
+router.post('/', protect, admin, async (req, res) => {
     const { code, discountValue, expiryDate, discountType, usageLimit, minOrderAmount } = req.body;
 
     if (!code || !discountValue || !expiryDate) {
@@ -97,7 +98,7 @@ router.post('/validate', async (req, res) => {
 });
 
 // Delete Coupon
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', protect, admin, async (req, res) => {
     try {
         await Coupon.findByIdAndDelete(req.params.id);
         res.json({ message: 'Coupon deleted successfully' });

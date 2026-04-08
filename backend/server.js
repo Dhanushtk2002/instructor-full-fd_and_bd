@@ -7,6 +7,8 @@ const User = require('./models/User');
 const axios = require('axios');
 const nodemailer = require('nodemailer');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { protect, admin } = require('./middleware/auth');
 
 const FAST2SMS_API_KEY = "ERztOLArYh36WNHdxoy9m08FGcfaeMgPCZBTJlIw45DnUqv7jbIHcybxNgp3WPBnaG5lTrwAYRkzvCV2";
 
@@ -18,7 +20,105 @@ app.use(cors());
 app.use(express.json());
 
 app.get('/', (req, res) => {
-    res.send('API is running...');
+    res.send(`
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Student Portal API</title>
+        <style>
+            * { margin: 0; padding: 0; box-sizing: border-box; }
+            body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; padding: 40px 20px; }
+            .container { max-width: 900px; margin: 0 auto; }
+            .header { text-align: center; margin-bottom: 40px; }
+            .logo { font-size: 48px; margin-bottom: 10px; }
+            h1 { font-size: 2rem; color: #7c3aed; margin-bottom: 8px; }
+            .subtitle { color: #94a3b8; font-size: 0.95rem; }
+            .status-badge { display: inline-flex; align-items: center; gap: 8px; background: #052e16; color: #4ade80; border: 1px solid #16a34a; border-radius: 999px; padding: 6px 16px; font-size: 0.85rem; font-weight: 600; margin-top: 12px; }
+            .dot { width: 8px; height: 8px; background: #4ade80; border-radius: 50%; animation: pulse 2s infinite; }
+            @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px; }
+            .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; }
+            .card h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: #64748b; margin-bottom: 16px; }
+            .endpoint { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 0.85rem; }
+            .method { padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; min-width: 45px; text-align: center; }
+            .get { background: #1e3a5f; color: #60a5fa; }
+            .post { background: #14532d; color: #4ade80; }
+            .put { background: #451a03; color: #fb923c; }
+            .delete { background: #450a0a; color: #f87171; }
+            .path { color: #cbd5e1; font-family: monospace; }
+            .info-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+            .info-item { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; text-align: center; }
+            .info-item .value { font-size: 1.4rem; font-weight: 700; color: #7c3aed; }
+            .info-item .label { font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+            .footer { text-align: center; color: #475569; font-size: 0.8rem; margin-top: 30px; }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <div class="logo">🎓</div>
+                <h1>Student Portal — Backend API</h1>
+                <p class="subtitle">Nim Academy | Admin Dashboard API Server</p>
+                <div class="status-badge"><div class="dot"></div> All Systems Operational</div>
+            </div>
+
+            <div class="info-grid" style="margin-bottom:30px;">
+                <div class="info-item"><div class="value">v1.0</div><div class="label">API Version</div></div>
+                <div class="info-item"><div class="value">5000</div><div class="label">Port</div></div>
+                <div class="info-item"><div class="value">Atlas</div><div class="label">Database</div></div>
+            </div>
+
+            <div class="grid">
+                <div class="card">
+                    <h2>🔐 Auth Routes</h2>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/register</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/login</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/forgot-password</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/send-phone-otp</span></div>
+                </div>
+                <div class="card">
+                    <h2>📚 Course Routes</h2>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/courses</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/courses</span></div>
+                    <div class="endpoint"><span class="method put">PUT</span><span class="path">/api/courses/:id</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/courses/:id</span></div>
+                </div>
+                <div class="card">
+                    <h2>👥 User Routes</h2>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/users</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/users/:id</span></div>
+                    <div class="endpoint"><span class="method put">PUT</span><span class="path">/api/users/:id</span></div>
+                    <div class="endpoint"><span class="method delete">DEL</span><span class="path">/api/users/:id</span></div>
+                </div>
+                <div class="card">
+                    <h2>🎓 Enrollment & Progress</h2>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/enroll</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/unenroll</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/progress</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/certificate/request</span></div>
+                </div>
+                <div class="card">
+                    <h2>⚙️ Admin Routes</h2>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/settings</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/instructors</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/coupons</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/admin/generate-password</span></div>
+                </div>
+                <div class="card">
+                    <h2>🎮 Other Routes</h2>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/gamification</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/live-classes</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/certificates</span></div>
+                    <div class="endpoint"><span class="method get">GET</span><span class="path">/api/s3/upload-url</span></div>
+                </div>
+            </div>
+            <div class="footer">© ${new Date().getFullYear()} Nim Academy — Student Portal Backend | Powered by Node.js + Express + MongoDB Atlas</div>
+        </div>
+    </body>
+    </html>
+    `);
 });
 
 // MongoDB Connection
@@ -29,10 +129,12 @@ mongoose.connect(mongoURI)
 
 const settingsRoutes = require('./routes/settings');
 const instructorRoutes = require('./routes/instructors');
+const gamificationRoutes = require('./routes/gamification');
 
 // Routes
 app.use('/api/settings', settingsRoutes);
 app.use('/api/instructors', instructorRoutes);
+app.use('/api/gamification', gamificationRoutes);
 const couponRoutes = require('./routes/coupons');
 const liveClassRoutes = require('./routes/liveClasses');
 app.use('/api/coupons', couponRoutes);
@@ -60,12 +162,49 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 
 // Upload Endpoint
-app.post('/api/upload', upload.single('file'), (req, res) => {
+// Upload Endpoint
+app.post('/api/upload', protect, admin, upload.single('file'), (req, res) => {
     if (!req.file) {
         return res.status(400).json({ message: 'No file uploaded' });
     }
     const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
     res.json({ url: fileUrl });
+});
+
+// S3 Routes
+const { generateUploadUrl, generateViewUrl } = require('./utils/s3');
+
+// Get Presigned Upload URL
+app.get('/api/s3/upload-url', async (req, res) => {
+    const { fileName, fileType } = req.query;
+    if (!fileName || !fileType) {
+        return res.status(400).json({ message: 'File name and type are required' });
+    }
+
+    try {
+        const key = `courses/${Date.now()}-${fileName}`;
+        const url = await generateUploadUrl(key, fileType);
+        res.json({ url, key });
+    } catch (err) {
+        console.error('S3 Upload Error:', err);
+        res.status(500).json({ message: 'Failed to generate upload URL' });
+    }
+});
+
+// Get Presigned View URL
+app.get('/api/s3/view-url', async (req, res) => {
+    const { key } = req.query;
+    if (!key) {
+        return res.status(400).json({ message: 'Key is required' });
+    }
+
+    try {
+        const url = await generateViewUrl(key);
+        res.json({ url });
+    } catch (err) {
+        console.error('S3 View Error:', err);
+        res.status(500).json({ message: 'Failed to generate view URL' });
+    }
 });
 // Get All Courses
 app.get('/api/courses', async (req, res) => {
@@ -99,9 +238,36 @@ app.get('/api/courses/default', async (req, res) => {
     }
 });
 
+// Helper to sanitize course data (prevent casting errors for empty strings)
+const sanitizeCourseData = (data) => {
+    const sanitized = { ...data };
+
+    // Handle ObjectId fields - if empty string, set to null
+    if (sanitized.instructorId === "") sanitized.instructorId = null;
+
+    // Handle Number fields - if empty string, use default or null
+    if (sanitized.validity === "" || sanitized.validity === undefined) sanitized.validity = 365;
+    if (sanitized.rating === "" || sanitized.rating === undefined) sanitized.rating = 4.5;
+    if (sanitized.students === "" || sanitized.students === undefined) sanitized.students = 0;
+
+    // Convert string numeric fields to actual Numbers if they are strings
+    if (typeof sanitized.validity === 'string' && sanitized.validity.trim() !== "") sanitized.validity = Number(sanitized.validity);
+    if (typeof sanitized.rating === 'string' && sanitized.rating.trim() !== "") sanitized.rating = Number(sanitized.rating);
+    if (typeof sanitized.students === 'string' && sanitized.students.trim() !== "") sanitized.students = Number(sanitized.students);
+
+    // Remove metadata fields that shouldn't be updated directly via payload
+    delete sanitized._id;
+    delete sanitized.__v;
+    delete sanitized.createdAt;
+    delete sanitized.updatedAt;
+
+    return sanitized;
+};
+
 // Create New Course (Admin)
-app.post('/api/courses', async (req, res) => {
-    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category } = req.body;
+app.post('/api/courses', protect, admin, async (req, res) => {
+    const sanitizedBody = sanitizeCourseData(req.body);
+    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category, thumbnail } = sanitizedBody;
 
     if (!title || !price) {
         return res.status(400).json({ message: 'Title and Price are required.' });
@@ -141,10 +307,11 @@ app.post('/api/courses', async (req, res) => {
 });
 
 // Update Course (Admin)
-app.put('/api/courses/:id', async (req, res) => {
+app.put('/api/courses/:id', protect, admin, async (req, res) => {
     try {
         const { id } = req.params;
-        const updatedCourse = await Course.findByIdAndUpdate(id, req.body, { new: true });
+        const sanitizedBody = sanitizeCourseData(req.body);
+        const updatedCourse = await Course.findByIdAndUpdate(id, sanitizedBody, { new: true });
 
         if (!updatedCourse) {
             return res.status(404).json({ message: 'Course not found' });
@@ -157,7 +324,7 @@ app.put('/api/courses/:id', async (req, res) => {
 });
 
 // Get All Users (Admin)
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', protect, admin, async (req, res) => {
     try {
         const users = await User.find().sort({ registeredAt: -1 }).populate('enrolledCourses.course');
         res.json(users);
@@ -167,7 +334,7 @@ app.get('/api/users', async (req, res) => {
 });
 
 // Get User by Email (Helper for Frontend)
-app.get('/api/user', async (req, res) => {
+app.get('/api/user', protect, async (req, res) => {
     const { email } = req.query;
     if (!email) return res.status(400).json({ message: 'Email is required' });
 
@@ -181,7 +348,7 @@ app.get('/api/user', async (req, res) => {
 });
 
 // Update User (Admin)
-app.put('/api/users/:id', async (req, res) => {
+app.put('/api/users/:id', protect, admin, async (req, res) => {
     try {
         const { id } = req.params;
         const { fullName, email, mobile, password } = req.body;
@@ -206,6 +373,22 @@ app.put('/api/users/:id', async (req, res) => {
         res.json(updatedUser);
     } catch (err) {
         res.status(400).json({ message: err.message });
+    }
+});
+
+// Delete User (Admin)
+app.delete('/api/users/:id', protect, admin, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const deletedUser = await User.findByIdAndDelete(id);
+
+        if (!deletedUser) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        res.json({ message: 'User deleted successfully' });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
     }
 });
 
@@ -269,12 +452,20 @@ app.post('/api/register', async (req, res) => {
         console.log(`[REGISTER] User registered: ${email}, Password: ${finalPassword}`);
 
         if (user) {
+            // Generate Token
+            const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'supersecret123', {
+                expiresIn: '30d',
+            });
+
             res.status(201).json({
-                _id: user._id,
-                fullName: user.fullName,
-                email: user.email,
-                mobile: user.mobile,
-                // token: generateToken(user._id) // JWT not installed yet
+                user: {
+                    id: user._id,
+                    fullName: user.fullName,
+                    email: user.email,
+                    mobile: user.mobile,
+                    role: user.role
+                },
+                token
             });
         } else {
             res.status(400).json({ message: 'Invalid user data' });
@@ -424,7 +615,21 @@ app.post('/api/login', async (req, res) => {
             return res.status(400).json({ message: 'Invalid credentials' });
         }
 
-        res.json({ message: 'Login successful', user: { id: user._id, fullName: user.fullName, email: user.email } });
+        // Generate Token
+        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'supersecret123', {
+            expiresIn: '30d',
+        });
+
+        res.json({
+            message: 'Login successful',
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                email: user.email,
+                role: user.role
+            },
+            token
+        });
 
     } catch (error) {
         console.error('Login error:', error);
@@ -433,11 +638,16 @@ app.post('/api/login', async (req, res) => {
 });
 
 // Enroll in Course (Simulate Payment)
-app.post('/api/enroll', async (req, res) => {
+app.post('/api/enroll', protect, async (req, res) => {
     const { userId, courseId } = req.body;
 
     if (!userId || !courseId) {
         return res.status(400).json({ message: 'User ID and Course ID are required.' });
+    }
+
+    // Authorization check: Admin can enroll anyone, Students can only enroll themselves
+    if (req.user.role !== 'admin' && req.user._id.toString() !== userId) {
+        return res.status(403).json({ message: 'Not authorized to enroll this user.' });
     }
 
     try {
@@ -537,7 +747,7 @@ app.post('/api/enroll', async (req, res) => {
 });
 
 // Unenroll User (Admin Action)
-app.post('/api/unenroll', async (req, res) => {
+app.post('/api/unenroll', protect, admin, async (req, res) => {
     const { userId, courseId } = req.body;
 
     if (!userId || !courseId) {
@@ -570,7 +780,7 @@ app.post('/api/unenroll', async (req, res) => {
 });
 
 // Update Certificate Status (Admin)
-app.put('/api/certificate/status', async (req, res) => {
+app.put('/api/certificate/status', protect, admin, async (req, res) => {
     const { userId, courseId, status } = req.body;
 
     try {
@@ -590,7 +800,7 @@ app.put('/api/certificate/status', async (req, res) => {
 });
 
 // Request Certificate (Student)
-app.post('/api/certificate/request', async (req, res) => {
+app.post('/api/certificate/request', protect, async (req, res) => {
     const { userId, courseId } = req.body;
 
     try {
@@ -614,7 +824,7 @@ app.post('/api/certificate/request', async (req, res) => {
 });
 
 // Update Course Progress (Mark Lecture Complete)
-app.post('/api/progress', async (req, res) => {
+app.post('/api/progress', protect, async (req, res) => {
     const { userId, courseId, lectureId } = req.body; // lectureId could be title or unique ID
 
     try {
@@ -656,7 +866,7 @@ app.post('/api/progress', async (req, res) => {
 });
 
 // Get User Profile (with enrolled courses populated)
-app.get('/api/users/:id', async (req, res) => {
+app.get('/api/users/:id', protect, async (req, res) => {
     try {
         const user = await User.findById(req.params.id).populate('enrolledCourses.course');
         if (!user) return res.status(404).json({ message: 'User not found' });

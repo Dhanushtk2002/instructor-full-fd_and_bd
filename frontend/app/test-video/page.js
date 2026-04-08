@@ -6,7 +6,7 @@ const ReactPlayer = dynamic(() => import('react-player'), { ssr: false });
 
 const TestPage = () => {
     // This is the file I found in uploads: 1771398914133.mp4
-    const url = 'http://localhost:5000/uploads/1771398914133.mp4';
+    const url = `${process.env.NEXT_PUBLIC_API_URL}/uploads/1771398914133.mp4`;
 
     return (
         <div style={{ padding: 50 }}>
@@ -30,3 +30,7 @@ const TestPage = () => {
 };
 
 export default TestPage;
+
+
+
+
