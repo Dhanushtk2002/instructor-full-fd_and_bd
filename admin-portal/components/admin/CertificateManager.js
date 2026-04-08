@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Award, Upload, Search, User, BookOpen, Download } from 'lucide-react'; // Removed CheckCircle/AlertCircle to be safe
 
 const CertificateManager = () => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [users, setUsers] = useState([]);
     const [filteredUsers, setFilteredUsers] = useState([]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -57,7 +58,7 @@ const CertificateManager = () => {
     const fetchUsers = async () => {
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch('http://localhost:5000/api/users', {
+            const res = await fetch(`${API_URL}/api/users`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (res.ok) {
@@ -78,7 +79,7 @@ const CertificateManager = () => {
 
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://localhost:5000/api/upload', {
+            const response = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
@@ -116,7 +117,7 @@ const CertificateManager = () => {
 
             // 2. Call Issue API
             const token = localStorage.getItem('token');
-            const res = await fetch('http://localhost:5000/api/certificates/issue', {
+            const res = await fetch(`${API_URL}/api/certificates/issue`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

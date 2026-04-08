@@ -13,6 +13,7 @@ import { Users, BookOpen, Activity, Plus, Settings, GraduationCap, Pencil, Downl
 // Recharts unused after removing dashboards
 
 export default function AdminPage() {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [activeTab, setActiveTab] = useState('dashboard');
     const [users, setUsers] = useState([]);
     const [courses, setCourses] = useState([]);
@@ -41,11 +42,11 @@ export default function AdminPage() {
                 const headers = { 'Authorization': `Bearer ${token}` };
 
                 const [usersRes, coursesRes, settingsRes, instructorsRes, heroRes] = await Promise.all([
-                    fetch('http://localhost:5000/api/users', { headers }),
-                    fetch('http://localhost:5000/api/courses', { headers }),
-                    fetch('http://localhost:5000/api/settings/announcement', { headers }),
-                    fetch('http://localhost:5000/api/instructors', { headers }),
-                    fetch('http://localhost:5000/api/settings/hero-image', { headers })
+                    fetch(`${API_URL}/api/users`, { headers }),
+                    fetch(`${API_URL}/api/courses`, { headers }),
+                    fetch(`${API_URL}/api/settings/announcement`, { headers }),
+                    fetch(`${API_URL}/api/instructors`, { headers }),
+                    fetch(`${API_URL}/api/settings/hero-image`, { headers })
                 ]);
 
                 if (usersRes.ok) {
@@ -82,7 +83,7 @@ export default function AdminPage() {
     const handleBroadcast = async () => {
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch('http://localhost:5000/api/settings/announcement', {
+            const res = await fetch(`${API_URL}/api/settings/announcement`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -116,7 +117,7 @@ export default function AdminPage() {
         try {
             const token = localStorage.getItem('token');
             // 1. Upload File
-            const uploadRes = await fetch('http://localhost:5000/api/upload', {
+            const uploadRes = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
@@ -127,7 +128,7 @@ export default function AdminPage() {
                 const imageUrl = data.url;
 
                 // 2. Update Setting
-                const settingRes = await fetch('http://localhost:5000/api/settings/hero-image', {
+                const settingRes = await fetch(`${API_URL}/api/settings/hero-image`, {
                     method: 'PUT',
                     headers: {
                         'Content-Type': 'application/json',
@@ -198,7 +199,7 @@ export default function AdminPage() {
 
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://localhost:5000/api/upload', {
+            const response = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
@@ -221,8 +222,8 @@ export default function AdminPage() {
         e.preventDefault();
         try {
             const url = instructorToEdit
-                ? `http://localhost:5000/api/instructors/${instructorToEdit._id}`
-                : 'http://localhost:5000/api/instructors';
+                ? `${API_URL}/api/instructors/${instructorToEdit._id}`
+                : `${API_URL}/api/instructors`;
 
             const method = instructorToEdit ? 'PUT' : 'POST';
 
@@ -272,7 +273,7 @@ export default function AdminPage() {
         if (!window.confirm('Are you sure you want to delete this instructor?')) return;
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch(`http://localhost:5000/api/instructors/${id}`, {
+            const res = await fetch(`${API_URL}/api/instructors/${id}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${token}` }
             });

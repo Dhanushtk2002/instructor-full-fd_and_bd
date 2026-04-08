@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Mail, Key, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
 
 const PasswordGeneratorPage = () => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [email, setEmail] = useState('');
     const [status, setStatus] = useState('idle'); // idle, loading, success, error
     const [message, setMessage] = useState('');
@@ -17,7 +18,7 @@ const PasswordGeneratorPage = () => {
 
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://localhost:5000/api/admin/generate-password', {
+            const response = await fetch(`${API_URL}/api/admin/generate-password`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

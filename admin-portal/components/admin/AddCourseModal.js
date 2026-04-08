@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, Star, Users, BookOpen, Clock, Video, Plus, Trash2, HelpCircle, Check } from 'lucide-react';
 
 const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const initialFormState = {
         title: '',
         subtitle: '',
@@ -36,7 +37,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
             const fetchInstructors = async () => {
                 try {
                     const token = localStorage.getItem('token');
-                    const res = await fetch('http://localhost:5000/api/instructors', {
+                    const res = await fetch(`${API_URL}/api/instructors`, {
                         headers: { 'Authorization': `Bearer ${token}` }
                     });
                     if (res.ok) {
@@ -85,7 +86,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
         formData.append('file', file);
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://localhost:5000/api/upload', {
+            const response = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
@@ -134,8 +135,8 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
 
             // Determine URL and Method based on edit mode
             const url = courseToEdit
-                ? `http://localhost:5000/api/courses/${courseToEdit._id}`
-                : 'http://localhost:5000/api/courses';
+                ? `${API_URL}/api/courses/${courseToEdit._id}`
+                : `${API_URL}/api/courses`;
 
             const method = courseToEdit ? 'PUT' : 'POST';
 

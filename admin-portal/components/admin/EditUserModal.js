@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, User, Mail, Phone, Lock, Eye, EyeOff, Plus, Video } from 'lucide-react';
 
 const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [formData, setFormData] = useState({
         fullName: '',
         email: '',
@@ -22,7 +23,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         formData.append('file', file);
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://localhost:5000/api/upload', {
+            const response = await fetch(`${API_URL}/api/upload`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
                 body: formData
@@ -52,7 +53,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         const fetchCourses = async () => {
             try {
                 const token = localStorage.getItem('token');
-                const res = await fetch('http://localhost:5000/api/courses', {
+                const res = await fetch(`${API_URL}/api/courses`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 if (res.ok) {
@@ -81,7 +82,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         setLoading(true);
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch('http://localhost:5000/api/enroll', {
+            const res = await fetch(`${API_URL}/api/enroll`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -112,7 +113,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         setLoading(true);
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch('http://localhost:5000/api/unenroll', {
+            const res = await fetch(`${API_URL}/api/unenroll`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -139,7 +140,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
         setLoading(true);
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch(`http://localhost:5000/api/users/${userToEdit._id}`, {
+            const response = await fetch(`${API_URL}/api/users/${userToEdit._id}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -333,7 +334,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
                                                                                                                 updatedCurriculum[mIdx].lectures[lIdx].videoUrl = url;
 
                                                                                                                 const token = localStorage.getItem('token');
-const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
+                                                                                                                const res = await fetch(`${API_URL}/api/courses/${course._id}`, {
                                                                                                                     method: 'PUT',
                                                                                                                     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
                                                                                                                     body: JSON.stringify({ curriculum: updatedCurriculum })
@@ -371,7 +372,7 @@ const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
                                                                                                         updatedCurriculum[mIdx].lectures[lIdx].videoUrl = url;
 
                                                                                                         const token = localStorage.getItem('token');
-const res = await fetch(`http://localhost:5000/api/courses/${course._id}`, {
+                                                                                                        const res = await fetch(`${API_URL}/api/courses/${course._id}`, {
                                                                                                             method: 'PUT',
                                                                                                             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
                                                                                                             body: JSON.stringify({ curriculum: updatedCurriculum })

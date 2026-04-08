@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Search, Filter, MoreHorizontal, ChevronLeft, ChevronRight, Edit2, Trash2 } from 'lucide-react';
 
 const UserTable = ({ users, onEditUser, onDeleteUser }) => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [searchTerm, setSearchTerm] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const usersPerPage = 7;
@@ -22,7 +23,7 @@ const UserTable = ({ users, onEditUser, onDeleteUser }) => {
         if (window.confirm('Are you sure you want to remove this student? This action cannot be undone.')) {
             try {
                 const token = localStorage.getItem('token');
-                const response = await fetch(`http://localhost:5000/api/users/${id}`, {
+                const response = await fetch(`${API_URL}/api/users/${id}`, {
                     method: 'DELETE',
                     headers: {
                         'Authorization': `Bearer ${token}`
