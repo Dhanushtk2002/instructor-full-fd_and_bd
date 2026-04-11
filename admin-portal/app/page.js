@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Mail, Lock, ArrowRight, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { API_URL } from '../lib/apiConfig';
 
 const AdminLoginPage = () => {
     const router = useRouter();
@@ -25,7 +26,7 @@ const AdminLoginPage = () => {
         setErrorMessage('');
 
         try {
-            const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+            const apiBaseUrl = API_URL;
             const response = await fetch(`${apiBaseUrl}/api/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

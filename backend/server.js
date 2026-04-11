@@ -9,8 +9,9 @@ const nodemailer = require('nodemailer');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { protect, admin } = require('./middleware/auth');
+const { uploadFile } = require('./utils/supabaseStorage');
 
-const FAST2SMS_API_KEY = "ERztOLArYh36WNHdxoy9m08FGcfaeMgPCZBTJlIw45DnUqv7jbIHcybxNgp3WPBnaG5lTrwAYRkzvCV2";
+const FAST2SMS_API_KEY = process.env.FAST2SMS_API_KEY || "";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -25,6 +26,7 @@ app.get('/', (req, res) => {
     <html lang="en">
     <head>
         <meta charset="UTF-8">
+
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>Student Portal API</title>
         <style>
@@ -150,6 +152,12 @@ app.use('/uploads', express.static('uploads'));
 const multer = require('multer');
 const path = require('path');
 
+// Ensure uploads directory exists
+const fs = require('fs');
+if (!fs.existsSync('uploads')) {
+    fs.mkdirSync('uploads');
+}
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, 'uploads/');
@@ -159,16 +167,40 @@ const storage = multer.diskStorage({
     }
 });
 
-const upload = multer({ storage: storage });
+const upload = multer({ 
+    storage: storage,
+    limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
+});
+
+// Memory storage for cloud uploads
+const memoryStorage = multer.memoryStorage();
+const memoryUpload = multer({ 
+    storage: memoryStorage,
+    limits: { fileSize: 5 * 1024 * 1024 } 
+});
 
 // Upload Endpoint
-// Upload Endpoint
-app.post('/api/upload', protect, admin, upload.single('file'), (req, res) => {
+app.post('/api/upload', protect, admin, memoryUpload.single('file'), async (req, res) => {
     if (!req.file) {
         return res.status(400).json({ message: 'No file uploaded' });
     }
-    const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
-    res.json({ url: fileUrl });
+
+    try {
+        const result = await uploadFile(req.file.buffer, req.file.originalname, req.file.mimetype);
+        
+        if (!result) {
+            return res.status(500).json({ message: 'Failed to upload: Storage client not initialized. Check server logs.' });
+        }
+
+        if (typeof result === 'object' && result.error) {
+            return res.status(500).json({ message: `Cloud upload failed: ${result.error}` });
+        }
+
+        res.json({ url: result });
+    } catch (err) {
+        console.error('Upload route error:', err);
+        res.status(500).json({ message: 'Server error during upload' });
+    }
 });
 
 // S3 Routes
@@ -632,8 +664,15 @@ app.post('/api/login', async (req, res) => {
         });
 
     } catch (error) {
-        console.error('Login error:', error);
-        res.status(500).json({ message: 'Internal Server Error' });
+        console.error('CRITICAL LOGIN ERROR:', {
+            message: error.message,
+            stack: error.stack,
+            dbState: mongoose.connection.readyState
+        });
+        res.status(500).json({ 
+            message: 'Internal Server Error', 
+            details: process.env.NODE_ENV === 'development' ? error.message : undefined 
+        });
     }
 });
 

@@ -10,10 +10,11 @@ import CouponManager from '../../components/admin/CouponManager';
 
 import CertificateManager from '../../components/admin/CertificateManager';
 import { Users, BookOpen, Activity, Plus, Settings, GraduationCap, Pencil, Download, FileText, User } from 'lucide-react';
+import { API_URL } from '../../lib/apiConfig';
 // Recharts unused after removing dashboards
 
 export default function AdminPage() {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+
     const [activeTab, setActiveTab] = useState('dashboard');
     const [users, setUsers] = useState([]);
     const [courses, setCourses] = useState([]);
@@ -644,7 +645,7 @@ export default function AdminPage() {
                                                 </p>
                                                 <div className="border-t border-white/10 pt-4 flex justify-between items-center text-xs text-gray-500">
                                                     <span>{course.students?.toLocaleString()} students</span>
-                                                    <span>{course.rating} ★</span>
+                                                    <span>{course.rating} </span>
                                                 </div>
                                             </div>
                                         </div>

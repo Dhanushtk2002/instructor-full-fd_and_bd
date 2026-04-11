@@ -121,23 +121,23 @@ const populateContent = async () => {
         try {
             const course = await Course.findOne({ title: data.title });
             if (course) {
-                console.log(`Updating content for: ${course.title}`);
+                console.log(`Updating content for: {course.title}`);
                 course.curriculum = data.curriculum;
                 course.lecturesCount = data.curriculum.reduce((acc, module) => acc + module.lectures.length, 0);
                 await course.save();
-                console.log(`Successfully updated ${course.title}`);
+                console.log(`Successfully updated {course.title}`);
             } else {
-                console.log(`Course not found: ${data.title} - Use Add Course in UI to create it first.`);
+                console.log(`Course not found: {data.title} - Use Add Course in UI to create it first.`);
                 // Optional: Create it if it doesn't exist? Use default values.
                 // For now, assuming they exist or we just log. 
                 // Let's create if not exists for better UX
-                console.log(`Creating new course: ${data.title}`);
+                console.log(`Creating new course: {data.title}`);
                 const newCourse = new Course({
                     title: data.title,
                     subtitle: "Comprehensive guide to mastering this skill.",
                     instructor: "Expert Instructor",
-                    price: "$89.99",
-                    originalPrice: "$149.99",
+                    price: "89.99",
+                    originalPrice: "149.99",
                     rating: 4.8,
                     students: 0,
                     level: "Intermediate",
@@ -149,10 +149,10 @@ const populateContent = async () => {
                     videoLink: "https://www.youtube.com/watch?v=YZkyL-f-YXY"
                 });
                 await newCourse.save();
-                console.log(`Created ${data.title}`);
+                console.log(`Created {data.title}`);
             }
         } catch (err) {
-            console.error(`Error updating ${data.title}:`, err.message);
+            console.error(`Error updating {data.title}:`, err.message);
         }
     }
 

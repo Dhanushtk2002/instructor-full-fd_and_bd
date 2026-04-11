@@ -2,9 +2,9 @@
 
 import React, { useState } from 'react';
 import { Search, Filter, MoreHorizontal, ChevronLeft, ChevronRight, Edit2, Trash2 } from 'lucide-react';
+import { API_URL } from '../../lib/apiConfig';
 
 const UserTable = ({ users, onEditUser, onDeleteUser }) => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [searchTerm, setSearchTerm] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const usersPerPage = 7;

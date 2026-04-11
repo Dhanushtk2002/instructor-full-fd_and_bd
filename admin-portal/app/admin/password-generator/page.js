@@ -2,9 +2,9 @@
 
 import React, { useState } from 'react';
 import { Mail, Key, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
+import { API_URL } from '../../../lib/apiConfig';
 
 const PasswordGeneratorPage = () => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [email, setEmail] = useState('');
     const [status, setStatus] = useState('idle'); // idle, loading, success, error
     const [message, setMessage] = useState('');

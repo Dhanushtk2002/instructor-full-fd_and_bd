@@ -6,8 +6,8 @@
  */
 const mongoose = require('mongoose');
 
-const LOCAL_URI = 'mongodb://localhost:27017/registernow';
-const ATLAS_URI = 'mongodb+srv://nimtech:nimtech123@nimtech.c5xnbox.mongodb.net/registernow?retryWrites=true&w=majority';
+const LOCAL_URI = process.env.LOCAL_URI || 'mongodb://localhost:27017/registernow';
+const ATLAS_URI = process.env.ATLAS_URI || 'mongodb+srv://nimtech:nimtech123@nimtech.c5xnbox.mongodb.net/registernow';
 
 // Collections to migrate
 const COLLECTIONS = [

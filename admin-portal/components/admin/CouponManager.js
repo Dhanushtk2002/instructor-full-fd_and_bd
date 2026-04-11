@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash, Ticket, Calendar, Percent } from 'lucide-react';
+import { API_URL } from '../../lib/apiConfig';
 
 const CouponManager = () => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [coupons, setCoupons] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -129,7 +129,7 @@ const CouponManager = () => {
                                             {coupon.discountType === 'percentage' ? `${coupon.discountValue}%` : `₹${coupon.discountValue}`}
                                         </td>
                                         <td className="p-4">{new Date(coupon.expiryDate).toLocaleDateString()}</td>
-                                        <td className="p-4">{coupon.usedCount} / {coupon.usageLimit === 0 ? '∞' : coupon.usageLimit}</td>
+                                        <td className="p-4">{coupon.usedCount} / {coupon.usageLimit === 0 ? '' : coupon.usageLimit}</td>
                                         <td className="p-4 text-right">
                                             <button
                                                 onClick={() => handleDeleteCoupon(coupon._id)}

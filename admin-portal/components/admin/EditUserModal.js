@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Save, User, Mail, Phone, Lock, Eye, EyeOff, Plus, Video } from 'lucide-react';
+import { API_URL } from '../../lib/apiConfig';
 
 const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [formData, setFormData] = useState({
         fullName: '',
         email: '',
@@ -278,7 +278,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
                                                 <details className="group">
                                                     <summary className="flex items-center justify-between cursor-pointer text-xs font-medium text-gray-400 hover:text-white transition-colors">
                                                         <span>View Course Modules & Lectures</span>
-                                                        <span className="group-open:rotate-180 transition-transform">▼</span>
+                                                        <span className="group-open:rotate-180 transition-transform"></span>
                                                     </summary>
                                                     <div className="mt-3 space-y-3 pl-2 border-l border-white/10">
                                                         {curriculum.length > 0 ? (
@@ -293,7 +293,7 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
                                                                             <li key={lIdx} className="bg-white/5 p-2 rounded border border-white/5">
                                                                                 <div className="flex items-center justify-between text-xs text-gray-400 mb-2">
                                                                                     <div className="flex items-center gap-2">
-                                                                                        <span>{lecture.type === 'video' ? '▶' : '📄'}</span>
+                                                                                        <span>{lecture.type === 'video' ? '' : ''}</span>
                                                                                         <span className="text-white">{lecture.title}</span>
                                                                                     </div>
                                                                                     <div className="flex items-center gap-2">

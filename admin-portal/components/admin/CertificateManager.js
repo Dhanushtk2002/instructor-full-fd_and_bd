@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { Award, Upload, Search, User, BookOpen, Download } from 'lucide-react'; // Removed CheckCircle/AlertCircle to be safe
+import { API_URL } from '../../lib/apiConfig';
 
 const CertificateManager = () => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const [users, setUsers] = useState([]);
     const [filteredUsers, setFilteredUsers] = useState([]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -310,7 +310,7 @@ const CertificateManager = () => {
                                             </td>
                                             <td className="p-6">
                                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-green-500/10 text-green-400 border border-green-500/20">
-                                                    <span>✓ Issued</span>
+                                                    <span> Issued</span>
                                                 </span>
                                             </td>
                                             <td className="p-6 text-right">
@@ -366,7 +366,7 @@ const CertificateManager = () => {
                                             }}
                                             className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
                                         >
-                                            ✕
+                                            
                                         </button>
                                     )}
                                 </div>

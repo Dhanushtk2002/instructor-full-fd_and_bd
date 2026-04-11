@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Save, Star, Users, BookOpen, Clock, Video, Plus, Trash2, HelpCircle, Check } from 'lucide-react';
+import { API_URL } from '../../lib/apiConfig';
 
 const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
     const initialFormState = {
         title: '',
         subtitle: '',
@@ -115,7 +115,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
         if (url) {
             setFormData(prev => ({ ...prev, thumbnail: url }));
         } else {
-            alert("Image upload failed");
+            alert("Image upload failed. Please ensure SUPABASE_URL and SUPABASE_KEY are set in Render and the 'course-assets' bucket exists and is set to PUBLIC.");
         }
 
         if (e.target.nextElementSibling && originalText) e.target.nextElementSibling.innerText = originalText;
