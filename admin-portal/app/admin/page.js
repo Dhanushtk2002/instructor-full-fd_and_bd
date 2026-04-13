@@ -9,13 +9,14 @@ import EditUserModal from '../../components/admin/EditUserModal';
 import CouponManager from '../../components/admin/CouponManager';
 
 import CertificateManager from '../../components/admin/CertificateManager';
-import { Users, BookOpen, Activity, Plus, Settings, GraduationCap, Pencil, Download, FileText, User } from 'lucide-react';
+import { Users, BookOpen, Activity, Plus, Settings, GraduationCap, Pencil, Download, FileText, User, Menu, X as CloseIcon } from 'lucide-react';
 import { API_URL } from '../../lib/apiConfig';
 // Recharts unused after removing dashboards
 
 export default function AdminPage() {
 
     const [activeTab, setActiveTab] = useState('dashboard');
+    const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [users, setUsers] = useState([]);
     const [courses, setCourses] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -778,9 +779,9 @@ export default function AdminPage() {
                         </div>
 
                         {/* Admin Announcements */}
-                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl p-6">
+                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl p-4 md:p-6">
                             <h3 className="text-xl font-bold text-white mb-4 border-b border-white/10 pb-4">System Announcement</h3>
-                            <div className="flex gap-4">
+                            <div className="flex flex-col sm:flex-row gap-4">
                                 <input
                                     type="text"
                                     value={announcement}
@@ -840,13 +841,22 @@ export default function AdminPage() {
 
     return (
         <div className="min-h-screen bg-[#02040a] font-sans selection:bg-[#A3D861] selection:text-black">
-            <AdminSidebar activeTab={activeTab} setActiveTab={setActiveTab} />
-            <main className="ml-64 p-8">
-                {/* Top Bar */}
-                <header className="flex justify-between items-center mb-8">
-                    <div>
-                        <h1 className="text-2xl font-bold text-white mb-1">Welcome back, Admin</h1>
-                        <p className="text-gray-400 text-sm">Here's what's happening today.</p>
+            <AdminSidebar activeTab={activeTab} setActiveTab={setActiveTab} isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+            
+            <main className={`lg:ml-64 p-4 md:p-8 transition-all duration-300`}>
+                {/* Top Bar / Mobile Header */}
+                <header className="flex justify-between items-center mb-6 md:mb-8 sticky top-0 z-40 bg-[#02040a]/80 backdrop-blur-md py-4 border-b border-white/5 lg:border-none lg:bg-transparent lg:py-0 lg:static">
+                    <div className="flex items-center gap-4">
+                        <button 
+                            onClick={() => setIsSidebarOpen(true)}
+                            className="lg:hidden text-white p-2 bg-white/5 border border-white/10 rounded-lg"
+                        >
+                            <Menu size={20} />
+                        </button>
+                        <div>
+                            <h1 className="text-xl md:text-2xl font-bold text-white mb-1">Welcome back, Admin</h1>
+                            <p className="hidden md:block text-gray-400 text-sm">Here's what's happening today.</p>
+                        </div>
                     </div>
                     <div className="flex items-center gap-4">
                         <div className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white font-bold">
@@ -862,6 +872,7 @@ export default function AdminPage() {
                     onClose={handleCloseModal}
                     onCourseAdded={handleCourseAdded}
                     courseToEdit={courseToEdit}
+                    courses={courses}
                 />
 
                 <EditUserModal

@@ -1,5 +1,10 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const { createClient } = require('@supabase/supabase-js');
+
+// Initialize Supabase in middleware
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 const protect = async (req, res, next) => {
     let token;
@@ -12,9 +17,18 @@ const protect = async (req, res, next) => {
             // Verify token
             const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret123');
 
-            // Get user from the token
-            req.user = await User.findById(decoded.id).select('-password');
+            // Get user from Supabase profiles
+            const { data: user, error } = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', decoded.id)
+                .single();
 
+            if (error || !user) {
+                return res.status(401).json({ message: 'Not authorized, user not found' });
+            }
+
+            req.user = user;
             next();
         } catch (error) {
             console.error(error);

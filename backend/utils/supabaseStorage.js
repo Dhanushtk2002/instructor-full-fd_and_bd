@@ -4,6 +4,7 @@ const { createClient } = require('@supabase/supabase-js');
 const supabaseUrl = process.env.SUPABASE_URL ? process.env.SUPABASE_URL.trim() : null;
 const supabaseKey = process.env.SUPABASE_KEY ? process.env.SUPABASE_KEY.trim() : null;
 const bucketName = 'course-assets';
+const videoBucketName = 'course-videos';
 
 if (!supabaseUrl) {
     console.error('❌ CRITICAL: SUPABASE_URL is missing in environment variables!');
@@ -67,4 +68,46 @@ const uploadFile = async (fileBuffer, fileName, mimeType) => {
     }
 };
 
-module.exports = { uploadFile };
+const uploadVideo = async (filePath, fileName, mimeType) => {
+    const fs = require('fs');
+    try {
+        if (!supabase) {
+            console.error('❌ CLOUD STORAGE FAILED: Supabase client is not initialized.');
+            return null;
+        }
+
+        console.log(`📡 Attempting to upload video ${fileName} to Supabase bucket: ${videoBucketName}...`);
+        const remotePath = `${Date.now()}-${fileName}`;
+        const fileStream = fs.createReadStream(filePath);
+
+        const { data, error } = await supabase.storage
+            .from(videoBucketName)
+            .upload(remotePath, fileStream, {
+                contentType: mimeType,
+                duplex: 'half',
+                upsert: true
+            });
+
+        if (error) {
+            console.error('❌ SUPABASE VIDEO ERROR:', error.message);
+            if (error.message.includes('Bucket not found')) {
+                console.error(`💡 SUGGESTION: The bucket "${videoBucketName}" does not exist. Please create it in Supabase Dashboard.`);
+            }
+            throw error;
+        }
+
+        console.log('✅ Supabase Video Upload Successful:', data.path);
+
+        const { data: publicData } = supabase.storage
+            .from(videoBucketName)
+            .getPublicUrl(remotePath);
+
+        return publicData.publicUrl;
+
+    } catch (err) {
+        console.error('❌ SUPABASE_VIDEO_SYSTEM_ERROR:', err.message);
+        return { error: err.message };
+    }
+};
+
+module.exports = { uploadFile, uploadVideo };

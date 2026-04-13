@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import { X, Save, Star, Users, BookOpen, Clock, Video, Plus, Trash2, HelpCircle, Check } from 'lucide-react';
 import { API_URL } from '../../lib/apiConfig';
+import { supabase } from '../../lib/supabase';
 
-const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
+const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses = [] }) => {
     const initialFormState = {
         title: '',
         subtitle: '',
@@ -23,9 +24,9 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
         curriculum: [], // Array for interactive editor
         status: 'Draft',
         validity: '365', // Default 1 year
-        curriculumJson: '[]' // Keep for JSON editor consistency if needed
+        category: 'Other',
+        newCategoryInput: '',
     };
-
     const [formData, setFormData] = useState(initialFormState);
     const [loading, setLoading] = useState(false);
 
@@ -62,6 +63,8 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                     curriculum: courseToEdit.curriculum || [], // Direct array usage
                     status: courseToEdit.status || 'Draft',
                     validity: courseToEdit.validity || '365',
+                    category: courseToEdit.category || 'Other',
+                    newCategoryInput: '',
                     curriculumJson: courseToEdit.curriculum ? JSON.stringify(courseToEdit.curriculum, null, 2) : '[]'
                 });
             } else {
@@ -80,27 +83,53 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
         }));
     };
 
+    // Extract unique categories from existing courses
+    const existingCategories = Array.from(new Set([
+        'Full Stack Development', 
+        'Data & Analysis', 
+        'Design And Branding', 
+        'Cloud And Digital', 
+        ...courses.map(c => c.category)
+    ].filter(Boolean)));
+
     const handleFileUpload = async (file) => {
-        // ALWAYS use local upload for now (User Request)
-        const formData = new FormData();
-        formData.append('file', file);
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
-            if (response.ok) {
-                const data = await response.json();
-                return data.url;
-            } else {
-                console.error('Upload failed');
-            }
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data, error } = await supabase.storage
+                .from('course-assets')
+                .upload(fileName, file);
+
+            if (error) throw error;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('course-assets')
+                .getPublicUrl(fileName);
+
+            return { url: publicUrl };
         } catch (error) {
-            console.error('Error uploading file:', error);
+            console.error('Direct upload error:', error);
+            return { error: error.message };
         }
-        return null;
+    };
+
+    const handleVideoUpload = async (file) => {
+        try {
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data, error } = await supabase.storage
+                .from('course-videos')
+                .upload(fileName, file);
+
+            if (error) throw error;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('course-videos')
+                .getPublicUrl(fileName);
+
+            return { url: publicUrl };
+        } catch (error) {
+            console.error('Direct video upload error:', error);
+            return { error: error.message };
+        }
     };
 
     const onImageUpload = async (e) => {
@@ -111,11 +140,11 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
         const originalText = e.target.nextElementSibling?.innerText;
         if (e.target.nextElementSibling) e.target.nextElementSibling.innerText = "Uploading...";
 
-        const url = await handleFileUpload(file);
-        if (url) {
-            setFormData(prev => ({ ...prev, thumbnail: url }));
+        const result = await handleFileUpload(file);
+        if (result.url) {
+            setFormData(prev => ({ ...prev, thumbnail: result.url }));
         } else {
-            alert("Image upload failed. Please ensure SUPABASE_URL and SUPABASE_KEY are set in Render and the 'course-assets' bucket exists and is set to PUBLIC.");
+            alert(`Upload failed: ${result.error || 'Unknown error'}. Please check your Supabase bucket settings and Render environment variables.`);
         }
 
         if (e.target.nextElementSibling && originalText) e.target.nextElementSibling.innerText = originalText;
@@ -128,9 +157,16 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
             // Use the structured curriculum array directly from formData
             const payload = {
                 ...formData,
-                curriculum: formData.curriculum // Logic updated to use array
+                curriculum: formData.curriculum
             };
+
+            // If a new category is typed, it takes priority over the selection
+            if (payload.newCategoryInput && payload.newCategoryInput.trim() !== '') {
+                payload.category = payload.newCategoryInput.trim();
+            }
+
             // Remove helper fields
+            delete payload.newCategoryInput;
             delete payload.curriculumJson;
 
             // Determine URL and Method based on edit mode
@@ -155,11 +191,12 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                 onCourseAdded(savedCourse); // This name might be misleading now, but it handles both add/update in parent
                 onClose();
             } else {
-                alert('Failed to save course');
+                const errorData = await response.json().catch(() => ({}));
+                alert(`Error ${response.status}: ${errorData.message || 'Failed to save course'}`);
             }
         } catch (error) {
             console.error('Error saving course:', error);
-            alert('Error saving course');
+            alert(`Network error: ${error.message}`);
         } finally {
             setLoading(false);
         }
@@ -241,7 +278,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                         value={formData.instructorId || ''}
                                         onChange={(e) => {
                                             const selectedId = e.target.value;
-                                            const selectedInstructor = instructors.find(i => i._id === selectedId);
+                                            const selectedInstructor = instructors.find(i => (i.id || i._id) === selectedId);
                                             setFormData(prev => ({
                                                 ...prev,
                                                 instructorId: selectedId,
@@ -253,7 +290,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                     >
                                         <option value="">Select Instructor</option>
                                         {instructors.map(inst => (
-                                            <option key={inst._id} value={inst._id}>{inst.name}</option>
+                                            <option key={inst.id || inst._id} value={inst.id || inst._id}>{inst.name}</option>
                                         ))}
                                     </select>
                                 </div>
@@ -269,20 +306,31 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                     placeholder="Short description..."
                                 />
                             </div>
-                            <div className="col-span-full md:col-span-1">
-                                <label className="block text-sm font-medium text-gray-400 mb-1">Category</label>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="col-span-1">
+                                <label className="block text-sm font-medium text-gray-400 mb-1">Select Category</label>
                                 <select
                                     name="category"
                                     value={formData.category || 'Other'}
                                     onChange={handleChange}
-                                    className="w-full bg-[#050a14] border border-white/10 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-[#A3D861]"
+                                    className="w-full bg-[#050a14] border border-white/10 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-[#A3D861] text-sm"
                                 >
-                                    <option value="Full Stack Development">Full Stack Development</option>
-                                    <option value="Data & Analysis">Data & Analysis</option>
-                                    <option value="Design And Branding">Design And Branding</option>
-                                    <option value="Cloud And Digital">Cloud And Digital</option>
-                                    <option value="Other">Other</option>
+                                    {existingCategories.map(cat => (
+                                        <option key={cat} value={cat}>{cat}</option>
+                                    ))}
                                 </select>
+                            </div>
+                            <div className="col-span-1">
+                                <label className="block text-sm font-medium text-gray-400 mb-1">Or Add New Category</label>
+                                <input
+                                    type="text"
+                                    name="newCategoryInput"
+                                    value={formData.newCategoryInput}
+                                    onChange={handleChange}
+                                    placeholder="Enter category name..."
+                                    className="w-full bg-[#050a14] border border-white/10 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-[#A3D861] text-sm"
+                                />
                             </div>
                         </div>
 
@@ -372,7 +420,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-400 mb-1">Rating</label>
                                 <div className="relative">
@@ -446,11 +494,11 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                             onChange={async (e) => {
                                                 const file = e.target.files[0];
                                                 if (file) {
-                                                    const url = await handleFileUpload(file);
-                                                    if (url) {
-                                                        setFormData(prev => ({ ...prev, videoLink: url }));
+                                                    const result = await handleVideoUpload(file);
+                                                    if (result.url) {
+                                                        setFormData(prev => ({ ...prev, videoLink: result.url }));
                                                     } else {
-                                                        alert('Preview video upload failed');
+                                                        alert(`Preview video upload failed: ${result.error || 'Unknown error'}`);
                                                     }
                                                 }
                                             }}
@@ -619,18 +667,16 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit }) => {
                                                                                     // Set uploading state
                                                                                     const newCurriculum = [...formData.curriculum];
                                                                                     newCurriculum[mIdx].lectures[lIdx].uploading = true;
-                                                                                    setFormData(prev => ({ ...prev, curriculum: newCurriculum }));
-
-                                                                                    // Upload
-                                                                                    const url = await handleFileUpload(file);
-
+                                                                                    setFormData(prev => ({ ...prev, curriculum: newCurriculum }));                                                                                    // Upload
+                                                                                    const result = await handleVideoUpload(file);
+ 
                                                                                     // Update URL and remove uploading state
                                                                                     const updatedCurriculum = [...formData.curriculum];
                                                                                     updatedCurriculum[mIdx].lectures[lIdx].uploading = false;
-                                                                                    if (url) {
-                                                                                        updatedCurriculum[mIdx].lectures[lIdx].videoUrl = url;
+                                                                                    if (result.url) {
+                                                                                        updatedCurriculum[mIdx].lectures[lIdx].videoUrl = result.url;
                                                                                     } else {
-                                                                                        alert('Video upload failed');
+                                                                                        alert(`Video upload failed: ${result.error || 'Unknown error'}`);
                                                                                     }
                                                                                     setFormData(prev => ({ ...prev, curriculum: updatedCurriculum }));
                                                                                 }}

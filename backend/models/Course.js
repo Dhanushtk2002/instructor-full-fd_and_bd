@@ -40,7 +40,6 @@ const courseSchema = new mongoose.Schema({
     thumbnail: String, // Course Image
     category: {
         type: String,
-        enum: ['Full Stack Development', 'Data & Analysis', 'Design And Branding', 'Cloud And Digital', 'Other'],
         default: 'Other'
     },
     description: String,

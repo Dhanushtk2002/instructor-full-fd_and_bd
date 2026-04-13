@@ -1,8 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
+const { createClient } = require('@supabase/supabase-js');
 const UserActivity = require('../models/UserActivity');
 const Achievement = require('../models/Achievement');
+
+// Initialize Supabase
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Helper: Truncate date to day
 const truncateDate = (date) => {
@@ -15,56 +20,65 @@ const truncateDate = (date) => {
 router.post('/log-activity', async (req, res) => {
     const { email, type, metadata } = req.body;
     try {
-        const user = await User.findOne({ email });
-        if (!user) return res.status(404).json({ message: 'User not found' });
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('email', email)
+            .single();
+
+        if (fetchError || !user) return res.status(404).json({ message: 'User not found' });
 
         const today = truncateDate(new Date());
 
-        // 1. Log Activity (ignore duplicates via index)
+        // 1. Log Activity (keeping UserActivity in MongoDB for now)
         try {
             await new UserActivity({
-                user: user._id,
+                user: user.id,
                 date: today,
                 type,
                 metadata
             }).save();
         } catch (err) {
-            // Duplicate activity for today, but we still want to check streaks
+            // Duplicate activity for today
         }
 
         // 2. Calculate Streak
         let streakUpdated = false;
-        const lastActivity = user.lastActivityDate ? truncateDate(user.lastActivityDate) : null;
+        let currentStreak = user.current_streak || 0;
+        let longestStreak = user.longest_streak || 0;
+        const lastActivity = user.last_activity_date ? truncateDate(user.last_activity_date) : null;
         const yesterday = new Date(today);
         yesterday.setDate(yesterday.getDate() - 1);
 
         if (!lastActivity) {
-            user.currentStreak = 1;
+            currentStreak = 1;
             streakUpdated = true;
         } else if (lastActivity.getTime() === yesterday.getTime()) {
-            user.currentStreak += 1;
+            currentStreak += 1;
             streakUpdated = true;
         } else if (lastActivity.getTime() < yesterday.getTime()) {
-            user.currentStreak = 1;
+            currentStreak = 1;
             streakUpdated = true;
         }
-        // If today already has activity logged earlier, streak remains same
 
         if (streakUpdated) {
-            user.lastActivityDate = today;
-            if (user.currentStreak > user.longestStreak) {
-                user.longestStreak = user.currentStreak;
+            if (currentStreak > longestStreak) {
+                longestStreak = currentStreak;
             }
-            await user.save();
+            await supabase
+                .from('profiles')
+                .update({
+                    current_streak: currentStreak,
+                    longest_streak: longestStreak,
+                    last_activity_date: today.toISOString()
+                })
+                .eq('id', user.id);
         }
 
-        // 3. Check for Achievements
-        const earnedAchievements = await checkAchievements(user);
-
         res.json({
-            currentStreak: user.currentStreak,
-            longestStreak: user.longestStreak,
-            newAchievements: earnedAchievements
+            currentStreak: currentStreak,
+            longestStreak: longestStreak,
+            newAchievements: [] 
         });
 
     } catch (err) {
@@ -76,44 +90,23 @@ router.post('/log-activity', async (req, res) => {
 // Get user achievements
 router.get('/stats/:email', async (req, res) => {
     try {
-        const user = await User.findOne({ email: req.params.email }).populate('achievements');
-        if (!user) return res.status(404).json({ message: 'User not found' });
+        const { data: user, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('email', req.params.email)
+            .single();
+
+        if (error || !user) return res.status(404).json({ message: 'User not found' });
 
         res.json({
-            currentStreak: user.currentStreak,
-            longestStreak: user.longestStreak,
-            achievements: user.achievements,
-            lastActivity: user.lastActivityDate
+            currentStreak: user.current_streak,
+            longestStreak: user.longest_streak,
+            achievements: user.achievements || [],
+            lastActivity: user.last_activity_date
         });
     } catch (err) {
         res.status(500).json({ message: 'Server error' });
     }
 });
-
-// Internal helper to award badges
-async function checkAchievements(user) {
-    const allAchievements = await Achievement.find({});
-    const newEarned = [];
-
-    for (const ach of allAchievements) {
-        if (user.achievements.includes(ach._id)) continue;
-
-        let earned = false;
-        if (ach.requirement.type === 'streak_days' && user.currentStreak >= ach.requirement.value) {
-            earned = true;
-        }
-        // Add more requirement checks here (e.g., total course completion)
-
-        if (earned) {
-            user.achievements.push(ach._id);
-            newEarned.push(ach);
-        }
-    }
-
-    if (newEarned.length > 0) {
-        await user.save();
-    }
-    return newEarned;
-}
 
 module.exports = router;

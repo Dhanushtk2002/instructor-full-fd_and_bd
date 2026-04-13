@@ -9,7 +9,57 @@ const nodemailer = require('nodemailer');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { protect, admin } = require('./middleware/auth');
-const { uploadFile } = require('./utils/supabaseStorage');
+const { uploadFile, uploadVideo } = require('./utils/supabaseStorage');
+const { createClient } = require('@supabase/supabase-js');
+
+// Supabase Initialization
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Helper to populate course details for enrolled courses
+const populateEnrolledCourses = async (enrolledCourses) => {
+    if (!enrolledCourses || !Array.isArray(enrolledCourses) || enrolledCourses.length === 0) return [];
+
+    try {
+        // Extract unique course IDs
+        const courseIds = [...new Set(enrolledCourses.map(e => e.course).filter(id => !!id))];
+        if (courseIds.length === 0) return enrolledCourses;
+
+        // Fetch course details from Supabase
+        const { data: courses, error } = await supabase
+            .from('courses')
+            .select('*')
+            .in('id', courseIds);
+
+        if (error) {
+            console.error('Error fetching course details for population:', error);
+            return enrolledCourses;
+        }
+
+        // Create a lookup map
+        const courseMap = {};
+        courses.forEach(c => {
+            courseMap[c.id] = {
+                ...c,
+                _id: c.id, 
+                originalPrice: c.original_price || c.price,
+                livePrice: c.live_price || c.price,
+                whatYouWillLearn: c.what_you_will_learn || [],
+                lastUpdated: c.last_updated
+            };
+        });
+
+        // Merge course data back into enrollments
+        return enrolledCourses.map(e => ({
+            ...e,
+            course: courseMap[e.course] || e.course // Fallback to ID if not found
+        }));
+    } catch (err) {
+        console.error('Population error:', err);
+        return enrolledCourses;
+    }
+};
 
 const FAST2SMS_API_KEY = process.env.FAST2SMS_API_KEY || "";
 
@@ -18,7 +68,8 @@ const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 app.get('/', (req, res) => {
     res.send(`
@@ -179,6 +230,12 @@ const memoryUpload = multer({
     limits: { fileSize: 5 * 1024 * 1024 } 
 });
 
+// Large file storage for videos
+const videoUpload = multer({ 
+    storage: storage,
+    limits: { fileSize: 500 * 1024 * 1024 } // 500MB limit
+});
+
 // Upload Endpoint
 app.post('/api/upload', protect, admin, memoryUpload.single('file'), async (req, res) => {
     if (!req.file) {
@@ -200,6 +257,43 @@ app.post('/api/upload', protect, admin, memoryUpload.single('file'), async (req,
     } catch (err) {
         console.error('Upload route error:', err);
         res.status(500).json({ message: 'Server error during upload' });
+    }
+});
+
+// Video Upload Endpoint
+app.post('/api/upload-video', protect, admin, videoUpload.single('file'), async (req, res) => {
+    if (!req.file) {
+        return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    const filePath = req.file.path;
+
+    try {
+        const result = await uploadVideo(filePath, req.file.originalname, req.file.mimetype);
+        
+        // Clean up local file after upload
+        if (fs.existsSync(filePath)) {
+            fs.unlinkSync(filePath);
+        }
+
+        if (!result) {
+            return res.status(500).json({ message: 'Failed to upload video: Storage client not initialized.' });
+        }
+
+        if (typeof result === 'object' && result.error) {
+            return res.status(500).json({ message: `Cloud video upload failed: ${result.error}` });
+        }
+
+        res.json({ url: result });
+    } catch (err) {
+        console.error('Video upload route error:', err);
+        
+        // Ensure cleanup on error
+        if (fs.existsSync(filePath)) {
+            fs.unlinkSync(filePath);
+        }
+
+        res.status(500).json({ message: 'Server error during video upload' });
     }
 });
 
@@ -241,8 +335,31 @@ app.get('/api/s3/view-url', async (req, res) => {
 // Get All Courses
 app.get('/api/courses', async (req, res) => {
     try {
-        const courses = await Course.find().populate('instructorId');
-        res.json(courses);
+        const { data: courses, error } = await supabase
+            .from('courses')
+            .select(`
+                *,
+                instructors (id, name, email, image)
+            `)
+            .order('last_updated', { ascending: false });
+
+        if (error) throw error;
+
+        // Map to frontend format
+        const formattedCourses = courses.map(course => ({
+            ...course,
+            _id: course.id,
+            instructorId: course.instructors, // Map the joined internal object
+            instructor: course.instructor_name_cache,
+            instructorImage: course.instructor_image_cache,
+            originalPrice: course.original_price || course.price,
+            livePrice: course.live_price || course.price,
+            whatYouWillLearn: course.what_you_will_learn || [],
+            curriculum: course.curriculum || [],
+            lastUpdated: course.last_updated
+        }));
+
+        res.json(formattedCourses);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -251,19 +368,47 @@ app.get('/api/courses', async (req, res) => {
 // Get Single Course by ID
 app.get('/api/courses/:id', async (req, res) => {
     try {
-        const course = await Course.findById(req.params.id).populate('instructorId');
-        if (!course) return res.status(404).json({ message: 'Course not found' });
-        res.json(course);
+        const { data: course, error } = await supabase
+            .from('courses')
+            .select(`
+                *,
+                instructors (id, name, email, image)
+            `)
+            .eq('id', req.params.id)
+            .single();
+
+        if (error || !course) return res.status(404).json({ message: 'Course not found' });
+
+        // Map to frontend format
+        const formattedCourse = {
+            ...course,
+            _id: course.id,
+            instructorId: course.instructors,
+            instructor: course.instructor_name_cache,
+            instructorImage: course.instructor_image_cache,
+            originalPrice: course.original_price || course.price,
+            livePrice: course.live_price || course.price,
+            whatYouWillLearn: course.what_you_will_learn || [],
+            curriculum: course.curriculum || [],
+            lastUpdated: course.last_updated
+        };
+
+        res.json(formattedCourse);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 });
 
-// Get Default Course (Legacy support)
+// Get Default Course
 app.get('/api/courses/default', async (req, res) => {
     try {
-        const course = await Course.findOne(); // Just get the first document
-        if (!course) return res.status(404).json({ message: 'No courses found' });
+        const { data: course, error } = await supabase
+            .from('courses')
+            .select('*')
+            .limit(1)
+            .single();
+
+        if (error || !course) return res.status(404).json({ message: 'No courses found' });
         res.json(course);
     } catch (err) {
         res.status(500).json({ message: err.message });
@@ -299,39 +444,64 @@ const sanitizeCourseData = (data) => {
 // Create New Course (Admin)
 app.post('/api/courses', protect, admin, async (req, res) => {
     const sanitizedBody = sanitizeCourseData(req.body);
-    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category, thumbnail } = sanitizedBody;
+    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category, thumbnail, whatYouWillLearn } = sanitizedBody;
 
     if (!title || !price) {
         return res.status(400).json({ message: 'Title and Price are required.' });
     }
 
     try {
-        const newCourse = new Course({
-            title,
-            subtitle,
-            price,
-            livePrice, // Save livePrice
-            originalPrice,
-            level,
-            rating: Number(rating) || 4.5,
-            students: Number(students) || 0,
-            instructor: instructor || 'Unknown Instructor',
-            instructorId: instructorId || null,
-            instructorImage: instructorImage || '',
-            description,
-            language: language || 'English',
-            duration: duration || '0h 0m',
-            videoLink: videoLink || '', // Save video link (User Request)
-            curriculum: curriculum || [], // Save curriculum with videoUrls (User Request)
-            status: status || 'Draft',
-            validity: Number(validity) || 365, // Default 365 days if not provided
-            category: category || 'Other',
-            reviews: 0,
-            lecturesCount: 0,
-            lastUpdated: new Date().toISOString()
-        });
+        // Resolve Instructor ID (handle object vs string vs empty)
+        let resolvedInstructorId = instructorId;
+        if (resolvedInstructorId && typeof resolvedInstructorId === 'object') {
+            resolvedInstructorId = resolvedInstructorId.id || resolvedInstructorId._id;
+        }
 
-        await newCourse.save();
+        // Final Safety: Verify if the instructor exists in Supabase
+        if (resolvedInstructorId && resolvedInstructorId !== "" && resolvedInstructorId !== "undefined") {
+            const { data: instCheck } = await supabase
+                .from('instructors')
+                .select('id')
+                .eq('id', resolvedInstructorId)
+                .single();
+            
+            if (!instCheck) {
+                console.warn(`[ADMIN] Selected Instructor ${resolvedInstructorId} not found. Setting to null.`);
+                resolvedInstructorId = null;
+            }
+        } else {
+            resolvedInstructorId = null;
+        }
+
+        const { data: newCourse, error } = await supabase
+            .from('courses')
+            .insert([{
+                title,
+                subtitle,
+                price,
+                live_price: livePrice,
+                original_price: originalPrice,
+                level,
+                rating: Number(rating) || 4.5,
+                students: Number(students) || 0,
+                instructor_id: resolvedInstructorId,
+                instructor_name_cache: instructor || 'Unknown Instructor',
+                instructor_image_cache: instructorImage || '',
+                description,
+                language: language || 'English',
+                duration: duration || '0h 0m',
+                video_link: videoLink || '',
+                curriculum: curriculum || [],
+                status: status || 'Draft',
+                validity: Number(validity) || 365,
+                category: category || 'Other',
+                what_you_will_learn: whatYouWillLearn || [],
+                thumbnail
+            }])
+            .select()
+            .single();
+
+        if (error) throw error;
         res.status(201).json(newCourse);
     } catch (err) {
         res.status(400).json({ message: err.message });
@@ -343,23 +513,162 @@ app.put('/api/courses/:id', protect, admin, async (req, res) => {
     try {
         const { id } = req.params;
         const sanitizedBody = sanitizeCourseData(req.body);
-        const updatedCourse = await Course.findByIdAndUpdate(id, sanitizedBody, { new: true });
+        
+        console.log(`[ADMIN] Update requested for Course: ${id} (${sanitizedBody.title})`);
 
-        if (!updatedCourse) {
-            return res.status(404).json({ message: 'Course not found' });
+        // 1. Resolve Instructor ID (handle object vs string vs empty)
+        let instructorId = sanitizedBody.instructorId;
+        if (instructorId && typeof instructorId === 'object') {
+            instructorId = instructorId.id || instructorId._id;
+        }
+        
+        // Final Safety: Verify if the instructor exists in Supabase
+        if (instructorId && instructorId !== "" && instructorId !== "undefined") {
+            const { data: instCheck } = await supabase
+                .from('instructors')
+                .select('id')
+                .eq('id', instructorId)
+                .single();
+            
+            if (!instCheck) {
+                console.warn(`[ADMIN] Selected Instructor ${instructorId} not found. Setting to null.`);
+                instructorId = null;
+            }
+        } else {
+            instructorId = null;
         }
 
-        res.json(updatedCourse);
+        // 2. Prepare Update Payload
+        const dbUpdate = {
+            title: sanitizedBody.title,
+            subtitle: sanitizedBody.subtitle,
+            price: sanitizedBody.price,
+            live_price: sanitizedBody.livePrice,
+            original_price: sanitizedBody.originalPrice,
+            level: sanitizedBody.level,
+            rating: sanitizedBody.rating,
+            students: sanitizedBody.students,
+            instructor_id: instructorId || null,
+            instructor_name_cache: sanitizedBody.instructor,
+            instructor_image_cache: sanitizedBody.instructorImage,
+            description: sanitizedBody.description,
+            language: sanitizedBody.language,
+            duration: sanitizedBody.duration,
+            video_link: sanitizedBody.videoLink,
+            curriculum: sanitizedBody.curriculum,
+            status: sanitizedBody.status,
+            validity: sanitizedBody.validity,
+            category: sanitizedBody.category,
+            what_you_will_learn: sanitizedBody.whatYouWillLearn,
+            thumbnail: sanitizedBody.thumbnail,
+            last_updated: new Date().toISOString()
+        };
+
+        // 3. Try Updating by ID
+        let { data: updatedCourse, error } = await supabase
+            .from('courses')
+            .update(dbUpdate)
+            .eq('id', id)
+            .select()
+            .single();
+
+        // 4. Fallback: If not found by ID, try matching by Title (safety for ID migrations)
+        if (!updatedCourse || error) {
+            console.warn(`[ADMIN] ID match failed for ${id}, trying Title fallback...`);
+            const { data: titleMatch, error: titleError } = await supabase
+                .from('courses')
+                .update(dbUpdate)
+                .eq('title', sanitizedBody.title)
+                .select()
+                .single();
+            
+            if (titleMatch) {
+                updatedCourse = titleMatch;
+                error = null;
+            }
+        }
+
+        if (error) {
+            console.error('[ADMIN] Supabase Update Error:', error.message);
+            return res.status(400).json({ message: error.message });
+        }
+
+        if (!updatedCourse) {
+            return res.status(404).json({ message: 'Course record not found in database.' });
+        }
+
+        // Format for frontend
+        const formatted = {
+            ...updatedCourse,
+            _id: updatedCourse.id,
+            instructorId: updatedCourse.instructor_id,
+            videoLink: updatedCourse.video_link,
+            originalPrice: updatedCourse.original_price,
+            livePrice: updatedCourse.live_price
+        };
+
+        console.log(`[ADMIN] Successfully updated: ${updatedCourse.title}`);
+        res.json(formatted);
     } catch (err) {
-        res.status(400).json({ message: err.message });
+        console.error('[ADMIN] Update Crash:', err);
+        res.status(500).json({ message: err.message });
     }
 });
 
 // Get All Users (Admin)
 app.get('/api/users', protect, admin, async (req, res) => {
     try {
-        const users = await User.find().sort({ registeredAt: -1 }).populate('enrolledCourses.course');
-        res.json(users);
+        const { data: users, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .order('registered_at', { ascending: false });
+
+        if (error) throw error;
+
+        // 1. Collect all unique course IDs across all registered users
+        const allCourseIds = [...new Set(users.flatMap(u => 
+            (u.enrolled_courses || []).map(e => e.course).filter(id => !!id)
+        ))];
+
+        // 2. Fetch all required courses in a single batch query
+        let courseMap = {};
+        if (allCourseIds.length > 0) {
+            const { data: courses, error: coursesError } = await supabase
+                .from('courses')
+                .select('*')
+                .in('id', allCourseIds);
+            
+            if (!coursesError && courses) {
+                courses.forEach(c => {
+                    courseMap[c.id] = {
+                        ...c,
+                        _id: c.id,
+                        originalPrice: c.original_price || c.price,
+                        livePrice: c.live_price || c.price,
+                        whatYouWillLearn: c.what_you_will_learn || [],
+                        curriculum: c.curriculum || [],
+                        lastUpdated: c.last_updated
+                    };
+                });
+            }
+        }
+
+        // 3. Map course data back into each user's enrolledCourses array
+        const formattedUsers = users.map(u => ({
+            id: u.id,
+            _id: u.id,
+            fullName: u.full_name,
+            email: u.email,
+            mobile: u.mobile,
+            role: u.role,
+            registeredAt: u.registered_at,
+            enrolledCourses: (u.enrolled_courses || []).map(e => ({
+                ...e,
+                course: courseMap[e.course] || e.course // Fallback to ID if not found
+            }))
+        }));
+
+        res.json(formattedUsers);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -371,9 +680,27 @@ app.get('/api/user', protect, async (req, res) => {
     if (!email) return res.status(400).json({ message: 'Email is required' });
 
     try {
-        const user = await User.findOne({ email }).populate('enrolledCourses.course');
-        if (!user) return res.status(404).json({ message: 'User not found' });
-        res.json(user);
+        const { data: user, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('email', email)
+            .single();
+
+        if (error || !user) return res.status(404).json({ message: 'User not found' });
+        
+        // Populate enrolled courses manually
+        const populatedCourses = await populateEnrolledCourses(user.enrolled_courses);
+
+        res.json({
+            id: user.id,
+            _id: user.id,
+            fullName: user.full_name,
+            email: user.email,
+            mobile: user.mobile,
+            role: user.role,
+            registeredAt: user.registered_at,
+            enrolledCourses: populatedCourses
+        });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -385,24 +712,34 @@ app.put('/api/users/:id', protect, admin, async (req, res) => {
         const { id } = req.params;
         const { fullName, email, mobile, password } = req.body;
 
-        let updateData = { fullName, email, mobile };
+        let updateData = { 
+            full_name: fullName, 
+            email: email, 
+            mobile: mobile 
+        };
 
         if (password && password.trim() !== '') {
-            // STORE PASSWORD AS PLAIN TEXT (User Request)
             updateData.password = password;
         }
 
-        const updatedUser = await User.findByIdAndUpdate(
-            id,
-            updateData,
-            { new: true }
-        );
+        const { data: updatedUser, error } = await supabase
+            .from('profiles')
+            .update(updateData)
+            .eq('id', id)
+            .select()
+            .single();
 
-        if (!updatedUser) {
-            return res.status(404).json({ message: 'User not found' });
+        if (error || !updatedUser) {
+            return res.status(404).json({ message: 'User not found or update failed' });
         }
 
-        res.json(updatedUser);
+        res.json({
+            id: updatedUser.id,
+            fullName: updatedUser.full_name,
+            email: updatedUser.email,
+            mobile: updatedUser.mobile,
+            role: updatedUser.role
+        });
     } catch (err) {
         res.status(400).json({ message: err.message });
     }
@@ -412,10 +749,13 @@ app.put('/api/users/:id', protect, admin, async (req, res) => {
 app.delete('/api/users/:id', protect, admin, async (req, res) => {
     try {
         const { id } = req.params;
-        const deletedUser = await User.findByIdAndDelete(id);
+        const { error } = await supabase
+            .from('profiles')
+            .delete()
+            .eq('id', id);
 
-        if (!deletedUser) {
-            return res.status(404).json({ message: 'User not found' });
+        if (error) {
+            return res.status(404).json({ message: 'User not found or delete failed' });
         }
 
         res.json({ message: 'User deleted successfully' });
@@ -462,8 +802,12 @@ app.post('/api/register', async (req, res) => {
     }
 
     try {
-        // Check if user exists
-        const userExists = await User.findOne({ email });
+        const { data: userExists, error: checkError } = await supabase
+            .from('profiles')
+            .select('email')
+            .ilike('email', email.trim())
+            .single();
+
         if (userExists) {
             return res.status(400).json({ message: 'User already exists' });
         }
@@ -471,48 +815,73 @@ app.post('/api/register', async (req, res) => {
         // Generate random password if not provided
         const finalPassword = password || Math.random().toString(36).slice(-8);
 
-        // STORE PASSWORD AS PLAIN TEXT (User Request)
-        const user = await User.create({
-            fullName,
-            email,
-            mobile,
-            password: finalPassword
+        // Insert into Supabase 'profiles' table
+        const { data: newUser, error: insertError } = await supabase
+            .from('profiles')
+            .insert([{
+                full_name: fullName.trim(),
+                email: email.trim().toLowerCase(),
+                mobile: mobile.trim(),
+                password: finalPassword,
+                role: 'student'
+            }])
+            .select()
+            .single();
+
+        if (insertError) {
+            throw insertError;
+        }
+
+        // Generate Token (Using the new Supabase ID)
+        const token = jwt.sign({ id: newUser.id }, process.env.JWT_SECRET || 'supersecret123', {
+            expiresIn: '30d',
         });
 
-        // Send Email with Password (Optional but good UX)
-        // For now, just log it so we know what it is
-        console.log(`[REGISTER] User registered: ${email}, Password: ${finalPassword}`);
-
-        if (user) {
-            // Generate Token
-            const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'supersecret123', {
-                expiresIn: '30d',
-            });
-
-            res.status(201).json({
-                user: {
-                    id: user._id,
-                    fullName: user.fullName,
-                    email: user.email,
-                    mobile: user.mobile,
-                    role: user.role
-                },
-                token
-            });
-        } else {
-            res.status(400).json({ message: 'Invalid user data' });
-        }
+        res.status(201).json({
+            user: {
+                id: newUser.id,
+                fullName: newUser.full_name,
+                email: newUser.email,
+                mobile: newUser.mobile,
+                role: newUser.role,
+                enrolledCourses: newUser.enrolled_courses || []
+            },
+            token
+        });
     } catch (error) {
-        console.error('Error saving user:', error);
+        console.error('Error saving user to Supabase:', error);
         res.status(500).json({ message: 'Internal Server Error', error: error.message });
     }
 });
 
 app.get('/api/courses/:id', async (req, res) => {
     try {
-        const course = await Course.findById(req.params.id);
-        if (!course) return res.status(404).json({ message: 'Course not found' });
-        res.json(course);
+        const { id } = req.params;
+        const { data: course, error } = await supabase
+            .from('courses')
+            .select('*')
+            .eq('id', id)
+            .single();
+
+        if (error || !course) {
+            return res.status(404).json({ message: 'Course not found' });
+        }
+
+        // Map snake_case to camelCase for frontend
+        const formattedCourse = {
+            ...course,
+            _id: course.id,
+            livePrice: course.live_price,
+            originalPrice: course.original_price,
+            instructorId: course.instructor_id,
+            instructor: course.instructor_name_cache,
+            instructorImage: course.instructor_image_cache,
+            videoLink: course.video_link,
+            whatYouWillLearn: course.what_you_will_learn,
+            lastUpdated: course.last_updated
+        };
+
+        res.json(formattedCourse);
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -538,17 +907,26 @@ app.post('/api/admin/generate-password', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email });
-        if (!user) {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('email', email)
+            .single();
+
+        if (fetchError || !user) {
             return res.status(404).json({ message: 'User not found' });
         }
 
         // Generate Random Password (8 characters)
         const password = Math.random().toString(36).slice(-8);
 
-        // STORE AS PLAIN TEXT (User Request)
-        user.password = password;
-        await user.save();
+        // Update in Supabase
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ password: password })
+            .eq('id', user.id);
+
+        if (updateError) throw updateError;
 
         // Send Email (Mocking if no credentials, but structure is here)
         const mailOptions = {
@@ -586,25 +964,33 @@ app.post('/api/forgot-password', async (req, res) => {
     }
 
     try {
-        // Case-insensitive search and trim
-        const user = await User.findOne({ email: { $regex: new RegExp(`^${email.trim()}$`, 'i') } });
-        if (!user) {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', email.trim())
+            .single();
+
+        if (fetchError || !user) {
             return res.status(404).json({ message: 'User not found. Please register.' });
         }
 
         // Generate Random Password (8 characters)
         const password = Math.random().toString(36).slice(-8);
 
-        // STORE AS PLAIN TEXT (User Request)
-        user.password = password;
-        await user.save();
+        // Update in Supabase
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ password: password })
+            .eq('id', user.id);
+
+        if (updateError) throw updateError;
 
         // Send Email
         const mailOptions = {
             from: process.env.EMAIL_USER || 'admin@courseportal.com',
             to: email,
             subject: 'Password Reset Request',
-            text: `Hello ${user.fullName},\n\nYour password has been reset. Your new password is: ${password}\n\nPlease login and change it if necessary.\n\nRegards,\nTeam`
+            text: `Hello ${user.full_name || 'User'},\n\nYour password has been reset. Your new password is: ${password}\n\nPlease login and change it if necessary.\n\nRegards,\nTeam`
         };
 
         console.log(`[SIMULATED EMAIL] To: ${email}, New Password: ${password}`);
@@ -633,13 +1019,16 @@ app.post('/api/login', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email });
-        if (!user) {
-            return res.status(400).json({ message: 'Invalid credentials' });
-        }
+        const trimmedEmail = (email || '').trim();
+        const { data: user, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', trimmedEmail)
+            .single();
 
-        if (!user.password) {
-            return res.status(400).json({ message: 'Account not activated or no password set. Contact Admin.' });
+        if (error || !user) {
+            console.error('Login match failed for:', trimmedEmail);
+            return res.status(400).json({ message: 'Invalid credentials' });
         }
 
         // COMPARE PLAIN TEXT PASSWORD (User Request)
@@ -648,27 +1037,33 @@ app.post('/api/login', async (req, res) => {
         }
 
         // Generate Token
-        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'supersecret123', {
+        const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET || 'supersecret123', {
             expiresIn: '30d',
         });
+
+        // Track Login Activity log (Optional but matching Mongo logic)
+        const newLog = { action: "Logged In", date: new Date().toISOString(), details: "User logged in via Supabase" };
+        const updatedLogs = [...(user.activity_log || []), newLog];
+        
+        // Populate enrolled courses manually
+        const populatedCourses = await populateEnrolledCourses(user.enrolled_courses);
 
         res.json({
             message: 'Login successful',
             user: {
-                id: user._id,
-                fullName: user.fullName,
+                id: user.id,
+                _id: user.id,
+                fullName: user.full_name,
                 email: user.email,
-                role: user.role
+                mobile: user.mobile,
+                role: user.role,
+                enrolledCourses: populatedCourses
             },
             token
         });
 
     } catch (error) {
-        console.error('CRITICAL LOGIN ERROR:', {
-            message: error.message,
-            stack: error.stack,
-            dbState: mongoose.connection.readyState
-        });
+        console.error('CRITICAL LOGIN ERROR:', error);
         res.status(500).json({ 
             message: 'Internal Server Error', 
             details: process.env.NODE_ENV === 'development' ? error.message : undefined 
@@ -685,53 +1080,53 @@ app.post('/api/enroll', protect, async (req, res) => {
     }
 
     // Authorization check: Admin can enroll anyone, Students can only enroll themselves
-    if (req.user.role !== 'admin' && req.user._id.toString() !== userId) {
+    if (req.user.role !== 'admin' && req.user.id !== userId) {
         return res.status(403).json({ message: 'Not authorized to enroll this user.' });
     }
 
     try {
-        const user = await User.findById(userId);
-        if (!user) {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', userId)
+            .single();
+
+        if (fetchError || !user) {
             return res.status(404).json({ message: 'User not found' });
         }
 
-        // Check if already enrolled
-        // Initialize enrolledCourses if undefined (for legacy users)
-        if (!user.enrolledCourses) {
-            user.enrolledCourses = [];
-        }
+        const enrolledCourses = user.enrolled_courses || [];
 
-        // Check if already enrolled (Updated for new schema)
-        // Initialize enrolledCourses if undefined
-        if (!user.enrolledCourses) {
-            user.enrolledCourses = [];
-        }
-
-        const isEnrolled = user.enrolledCourses.some(enrollment =>
-            (enrollment.course && enrollment.course.toString() === courseId) &&
-            (enrollment.enrollmentType === req.body.enrollmentType || enrollment.enrollmentType === 'live') // If already has live, they have everything. If match, already enrolled.
+        const isEnrolled = enrolledCourses.some(enrollment =>
+            (enrollment.course && enrollment.course === courseId) &&
+            (enrollment.enrollmentType === req.body.enrollmentType || enrollment.enrollmentType === 'live')
         );
 
         if (isEnrolled) {
             return res.status(400).json({ message: 'User already enrolled in this course type.' });
         }
 
-        // Push new enrollment object
-        const course = await Course.findById(courseId);
-        let finalAmountPaid = 0;
+        // Fetch course details from Supabase
+        const { data: course, error: courseError } = await supabase
+            .from('courses')
+            .select('*')
+            .eq('id', courseId)
+            .single();
 
-        if (req.body.amountPaid !== undefined) {
-            finalAmountPaid = req.body.amountPaid;
-        } else if (course) {
-            // Determine price based on type
-            const priceString = req.body.enrollmentType === 'live' ? (course.livePrice || course.price) : course.price;
-            // Remove non-numeric chars (like $) and parse
-            finalAmountPaid = parseFloat(priceString.replace(/[^0-9.]/g, '')) || 0;
+        if (courseError || !course) {
+            return res.status(404).json({ message: 'Course not found' });
         }
 
-        // Calculate Expiry Date based on Course Validity
+        let finalAmountPaid = 0;
+        if (req.body.amountPaid !== undefined) {
+            finalAmountPaid = req.body.amountPaid;
+        } else {
+            const priceString = req.body.enrollmentType === 'live' ? (course.live_price || course.price) : course.price;
+            finalAmountPaid = parseFloat(priceString?.replace(/[^0-9.]/g, '') || '0') || 0;
+        }
+
         let expiryDate = null;
-        if (course && course.validity) {
+        if (course.validity) {
             const validityDays = Number(course.validity);
             if (!isNaN(validityDays) && validityDays > 0) {
                 const date = new Date();
@@ -740,46 +1135,36 @@ app.post('/api/enroll', protect, async (req, res) => {
             }
         }
 
-        user.enrolledCourses.push({
+        const newEnrollment = {
             course: courseId,
             progress: 0,
             completedLectures: [],
+            certificateStatus: 'Not Started',
             amountPaid: finalAmountPaid,
-            enrollmentType: req.body.enrollmentType || 'recorded', // Default to recorded
+            enrollmentType: req.body.enrollmentType || 'recorded',
             enrolledAt: new Date(),
             expiryDate: expiryDate
+        };
+
+        const updatedEnrolledCourses = [...enrolledCourses, newEnrollment];
+
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({
+                enrolled_courses: updatedEnrolledCourses
+            })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
+
+        // Populate updated list for response
+        const populatedList = await populateEnrolledCourses(updatedEnrolledCourses);
+
+        res.status(200).json({ 
+            message: 'Enrollment successful', 
+            enrolledCourses: populatedList 
         });
 
-        await user.save();
-
-        // ---------------------------------------------------------
-        // SEND PAYMENT CONFIRMATION EMAIL
-        // ---------------------------------------------------------
-        try {
-            const course = await Course.findById(courseId);
-            if (course) {
-                const mailOptions = {
-                    from: process.env.EMAIL_USER || 'admin@courseportal.com',
-                    to: user.email,
-                    subject: 'Payment Successful - Enrollment Confirmation',
-                    text: `Hello ${user.fullName},\n\nPayment successfully received for the course: "${course.title}".\n\nYou have been enrolled successfully. Happy Learning!\n\nRegards,\nNim Academy Team`
-                };
-
-                // Log for debugging/simulation
-                console.log(`[EMAIL SENDING] To: ${user.email}, Course: ${course.title}`);
-
-                // Attempt to send email
-                await transporter.sendMail(mailOptions);
-                console.log(`[EMAIL SENT] Enrollment confirmation sent to ${user.email}`);
-            }
-        } catch (emailErr) {
-            console.error('Error sending enrollment email:', emailErr);
-            // Don't fail the request just because email failed
-        }
-        // ---------------------------------------------------------
-
-        const populatedUser = await User.findById(userId).populate('enrolledCourses.course');
-        res.status(200).json({ message: 'Enrollment successful', enrolledCourses: populatedUser.enrolledCourses });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -843,18 +1228,33 @@ app.post('/api/certificate/request', protect, async (req, res) => {
     const { userId, courseId } = req.body;
 
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ message: 'User not found' });
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', userId)
+            .single();
 
-        const enrollment = user.enrolledCourses.find(e => e.course && e.course.toString() === courseId);
-        if (!enrollment) return res.status(404).json({ message: 'Enrollment not found' });
+        if (fetchError || !user) return res.status(404).json({ message: 'User not found' });
 
+        const enrolledCourses = user.enrolled_courses || [];
+        const enrollmentIndex = enrolledCourses.findIndex(e => (e.course && e.course === courseId));
+
+        if (enrollmentIndex === -1) return res.status(404).json({ message: 'Enrollment not found' });
+
+        const enrollment = enrolledCourses[enrollmentIndex];
         if (enrollment.progress < 100) {
             return res.status(400).json({ message: 'Cannot request certificate until course is 100% complete.' });
         }
 
-        enrollment.certificateStatus = 'Pending';
-        await user.save();
+        // Update status in JSONB array
+        enrolledCourses[enrollmentIndex].certificateStatus = 'Pending';
+
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ enrolled_courses: enrolledCourses })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
 
         res.json({ message: 'Certificate requested successfully', certificateStatus: 'Pending' });
     } catch (err) {
@@ -864,41 +1264,63 @@ app.post('/api/certificate/request', protect, async (req, res) => {
 
 // Update Course Progress (Mark Lecture Complete)
 app.post('/api/progress', protect, async (req, res) => {
-    const { userId, courseId, lectureId } = req.body; // lectureId could be title or unique ID
+    const { userId, courseId, lectureId } = req.body;
 
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ message: 'User not found' });
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', userId)
+            .single();
 
-        const enrollment = user.enrolledCourses.find(e => e.course && e.course.toString() === courseId);
-        if (!enrollment) return res.status(404).json({ message: 'Course enrollment not found' });
+        if (fetchError || !user) return res.status(404).json({ message: 'User not found' });
 
-        // Add lecture to completed list if not already there
+        const enrolledCourses = user.enrolled_courses || [];
+        const enrollmentIndex = enrolledCourses.findIndex(e => (e.course && e.course === courseId));
+
+        if (enrollmentIndex === -1) return res.status(404).json({ message: 'Course enrollment not found' });
+
+        const enrollment = enrolledCourses[enrollmentIndex];
+
+        // Ensure arrays exist
+        if (!enrollment.completedLectures) enrollment.completedLectures = [];
+
+        // Add lecture if not already there
         if (!enrollment.completedLectures.includes(lectureId)) {
             enrollment.completedLectures.push(lectureId);
 
-            // Calculate Progress %
-            // We need to know total lectures count. 
-            // Ideally validation happens here, but for now we trust frontend or fetch course
-            const course = await Course.findById(courseId);
-            let totalLectures = 0;
-            if (course && course.curriculum) {
+            // Fetch course curriculum to calculate percentage
+            const { data: course, error: courseError } = await supabase
+                .from('courses')
+                .select('curriculum')
+                .eq('id', courseId)
+                .single();
+
+            if (!courseError && course && course.curriculum) {
+                let totalLectures = 0;
                 course.curriculum.forEach(mod => {
                     totalLectures += mod.lectures ? mod.lectures.length : 0;
                 });
-            }
-            // Fallback if curriculum not populated or complex: 
-            // If totalLectures is 0 (missing data), prevent div by zero
-            if (totalLectures > 0) {
-                enrollment.progress = Math.round((enrollment.completedLectures.length / totalLectures) * 100);
-            } else {
-                // Fallback logic or just keep adding without precise % if metadata missing
-                // For now, let's assume we want to update it.
+
+                if (totalLectures > 0) {
+                    enrollment.progress = Math.round((enrollment.completedLectures.length / totalLectures) * 100);
+                }
             }
         }
 
-        await user.save();
-        res.json({ message: 'Progress updated', progress: enrollment.progress, completedLectures: enrollment.completedLectures });
+        // Update JSONB in Supabase
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ enrolled_courses: enrolledCourses })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
+
+        res.json({ 
+            message: 'Progress updated', 
+            progress: enrollment.progress, 
+            completedLectures: enrollment.completedLectures 
+        });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -907,9 +1329,27 @@ app.post('/api/progress', protect, async (req, res) => {
 // Get User Profile (with enrolled courses populated)
 app.get('/api/users/:id', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.params.id).populate('enrolledCourses.course');
-        if (!user) return res.status(404).json({ message: 'User not found' });
-        res.json(user);
+        const { data: user, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', req.params.id)
+            .single();
+
+        if (error || !user) return res.status(404).json({ message: 'User not found' });
+
+        // Populate enrolled courses manually
+        const populatedCourses = await populateEnrolledCourses(user.enrolled_courses);
+
+        res.json({
+            id: user.id,
+            _id: user.id,
+            fullName: user.full_name,
+            email: user.email,
+            mobile: user.mobile,
+            role: user.role,
+            registeredAt: user.registered_at,
+            enrolledCourses: populatedCourses
+        });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }

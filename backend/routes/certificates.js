@@ -1,7 +1,12 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
+const { createClient } = require('@supabase/supabase-js');
 const { protect, admin } = require('../middleware/auth');
+
+// Initialize Supabase
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 // POST /api/certificates/issue
 // Body: { userId, courseId, certificateUrl }
@@ -13,14 +18,21 @@ router.post('/issue', protect, admin, async (req, res) => {
     }
 
     try {
-        const user = await User.findById(userId);
-        if (!user) {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', userId)
+            .single();
+
+        if (fetchError || !user) {
             return res.status(404).json({ message: 'User not found' });
         }
 
+        const enrolledCourses = user.enrolled_courses || [];
+
         // Find the specific enrollment
-        const enrollmentIndex = user.enrolledCourses.findIndex(
-            e => e.course.toString() === courseId || (e.course._id && e.course._id.toString() === courseId)
+        const enrollmentIndex = enrolledCourses.findIndex(
+            e => e.course && e.course.toString() === courseId
         );
 
         if (enrollmentIndex === -1) {
@@ -28,21 +40,32 @@ router.post('/issue', protect, admin, async (req, res) => {
         }
 
         // Update the enrollment
-        user.enrolledCourses[enrollmentIndex].certificateUrl = certificateUrl;
-        user.enrolledCourses[enrollmentIndex].certificateStatus = 'Approved';
-        user.enrolledCourses[enrollmentIndex].certificateIssuedAt = new Date();
+        enrolledCourses[enrollmentIndex].certificateUrl = certificateUrl;
+        enrolledCourses[enrollmentIndex].certificateStatus = 'Approved';
+        enrolledCourses[enrollmentIndex].certificateIssuedAt = new Date().toISOString();
 
-        // Add to activity log
-        user.activityLog.push({
+        // Update activity log
+        const activityLog = user.activity_log || [];
+        activityLog.push({
             action: 'Certificate Issued',
-            details: `Certificate issued for course ID: ${courseId}`
+            details: `Certificate issued for course ID: ${courseId}`,
+            date: new Date().toISOString()
         });
 
-        await user.save();
+        // Save back to Supabase
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({
+                enrolled_courses: enrolledCourses,
+                activity_log: activityLog
+            })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
 
         res.status(200).json({
             message: 'Certificate issued successfully',
-            enrollment: user.enrolledCourses[enrollmentIndex]
+            enrollment: enrolledCourses[enrollmentIndex]
         });
 
     } catch (error) {
