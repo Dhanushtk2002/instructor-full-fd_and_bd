@@ -1,4 +1,5 @@
 'use client';
+import LiveClassesSection from '../../components/dashboard/LiveClassesSection';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -25,7 +26,10 @@ import {
     Menu,
     X,
     Flame,
-    Lock
+    Lock,
+    Video,
+    Github,
+    Link as LinkIcon
 } from 'lucide-react';
 
 const StudentDashboardContent = () => {
@@ -39,6 +43,7 @@ const StudentDashboardContent = () => {
     const [activeTab, setActiveTab] = useState('courses');
     const [notifications, setNotifications] = useState([]);
     const [showNotifications, setShowNotifications] = useState(false);
+    const [availableCourses, setAvailableCourses] = useState([]);
     const [isSidebarOpen, setSidebarOpen] = useState(false);
 
     // Theme State
@@ -55,6 +60,12 @@ const StudentDashboardContent = () => {
 
     // System Announcement State
     const [systemAnnouncement, setSystemAnnouncement] = useState('');
+
+    // Task State
+    const [studentTasks, setStudentTasks] = useState([]);
+    const [isSubmittingTask, setIsSubmittingTask] = useState(false);
+    const [githubLinks, setGithubLinks] = useState({});
+    const [selectedFiles, setSelectedFiles] = useState({});
 
     useEffect(() => {
         const storedTheme = localStorage.getItem('theme');
@@ -115,8 +126,8 @@ const StudentDashboardContent = () => {
                         console.error("Gamification fetch failed:", err);
                     }
 
-                    // Filter out valid enrollments that have course data
-                    const validEnrollments = data.enrolledCourses?.filter(enrollment => enrollment.course) || [];
+                    // Filter out valid enrollments (courses or business plans)
+                    const validEnrollments = data.enrolledCourses?.filter(enrollment => enrollment.course || enrollment.planType === 'Team') || [];
                     setEnrolledCourses(validEnrollments);
 
                     // Initialize notifications with static/system ones
@@ -129,6 +140,26 @@ const StudentDashboardContent = () => {
                             time: 'Just now',
                             type: 'system'
                         });
+                    }
+                    
+                    // Fetch all available courses for Team Members to show catalog in dashboard
+                    if (data.enrolledCourses?.some(e => e.planType === 'Team')) {
+                        try {
+                            const coursesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/courses`);
+                            if (coursesRes.ok) {
+                                const allCourses = await coursesRes.json();
+                                // Filter out courses the user is already enrolled in
+                                const enrolledIds = new Set(data.enrolledCourses.map(e => e.course?._id || e.course?.id).filter(Boolean));
+                                const available = allCourses.filter(c => 
+                                    c.status === 'Published' && 
+                                    (c.planType === 'Team' || c.planType === 'Both') &&
+                                    !enrolledIds.has(c._id) && !enrolledIds.has(c.id)
+                                );
+                                setAvailableCourses(available);
+                            }
+                        } catch (err) {
+                            console.error("Failed to fetch available courses for team member", err);
+                        }
                     }
 
                     // Check for expiring courses
@@ -157,6 +188,17 @@ const StudentDashboardContent = () => {
                         }
                     });
                     setNotifications(initialNotifications);
+
+                    // Fetch Student Tasks
+                    try {
+                        const tasksRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/tasks/student/${data.id || data._id}`, { headers });
+                        if (tasksRes.ok) {
+                            const tasksData = await tasksRes.json();
+                            setStudentTasks(tasksData);
+                        }
+                    } catch (err) {
+                        console.error("Failed to fetch student tasks:", err);
+                    }
                 } else {
                     router.push('/login');
                 }
@@ -231,24 +273,167 @@ const StudentDashboardContent = () => {
     if (!user) return null;
 
     // --- Tab Content Renderers ---
+    
+    const renderDashboardOverview = () => {
+        const teamSubscription = user.enrolledCourses?.find(e => e.planType === 'Team');
+        
+        return (
+            <div className="space-y-8 animate-in fade-in duration-700">
+                {/* 1. Subscription Status (If Team) */}
+                {teamSubscription && (
+                    <div className="bg-gradient-to-r from-[#0395B2]/20 to-[#A3D861]/20 border border-[#A3D861]/30 rounded-3xl p-8 relative overflow-hidden group">
+                        <div className="absolute top-0 right-0 p-6 opacity-10 group-hover:scale-110 transition-transform duration-500">
+                            <Shield size={120} className="text-[#A3D861]" />
+                        </div>
+                        <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+                            <div className="space-y-2">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#A3D861] text-black text-[10px] font-black uppercase rounded-full">
+                                    <Lock size={12} /> Active Team Plan
+                                </div>
+                                <h2 className="text-3xl font-black text-white">Your Organization is Protected</h2>
+                                <p className="text-gray-400 max-w-xl">
+                                    You have access to all premium courses through your team subscription. 
+                                    Managing <span className="text-[#A3D861] font-bold">{teamSubscription.seatCount} seats</span> for your team.
+                                </p>
+                            </div>
+                            <button 
+                                onClick={() => setActiveTab('recorded')}
+                                className="px-8 py-4 bg-white text-black font-black rounded-2xl hover:scale-105 transition-all shadow-[0_10px_30px_rgba(255,255,255,0.1)]"
+                            >
+                                Start Learning
+                            </button>
+                        </div>
+                    </div>
+                )}
+                
+                {/* 2. Gamification Section */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10 items-stretch">
+                    {/* Streak Card */}
+                    <div className={`p-6 rounded-3xl border transition-all duration-500 ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10' : 'bg-white border-gray-100 shadow-sm'} relative overflow-hidden group flex flex-col h-full min-h-[20px]`}>
+                        <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity translate-x-1/4 -translate-y-1/4 rotate-12">
+                            <Flame size={179} fill="#A3D861" />
+                        </div>
+                        <div className="relative z-10 flex flex-col h-full">
+                            <div className="flex items-center gap-4 mb-6">
+                                <div className="w-14 h-14 bg-[#A3D861]/20 rounded-2xl flex items-center justify-center text-[#A3D861] shadow-lg shadow-[#A3D861]/10">
+                                    <Flame size={28} fill="currentColor" />
+                                </div>
+                                <div>
+                                    <h3 className={`text-xs font-bold uppercase tracking-wider ${theme === 'dark' ? 'text-gray-500' : 'text-gray-400'}`}>Learning Streak</h3>
+                                    <div className="flex items-baseline gap-2">
+                                        <span className={`text-4xl font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{streakData.currentStreak}</span>
+                                        <span className="text-sm font-bold text-[#A3D861]">DAYS</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="space-y-3 mt-auto">
+                                <div className="flex justify-between text-[11px] font-bold uppercase tracking-tighter">
+                                    <span className={theme === 'dark' ? 'text-gray-500' : 'text-gray-400'}>Next Goal: 7 Days</span>
+                                    <span className="text-[#A3D861]">{Math.round(Math.min(100, (streakData.currentStreak / 7) * 100))}%</span>
+                                </div>
+                                <div className={`w-full h-2.5 rounded-full overflow-hidden ${theme === 'dark' ? 'bg-white/5' : 'bg-gray-100'}`}>
+                                    <div
+                                        className="h-full bg-gradient-to-r from-[#A3D861] via-[#8BC34A] to-[#A3D861] bg-[length:200%_auto] animate-gradient transition-all duration-1000"
+                                        style={{ width: `${Math.min(100, (streakData.currentStreak / 7) * 100)}%` }}
+                                    ></div>
+                                </div>
+                                <p className={`text-[10px] ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'} italic`}>
+                                    {streakData.currentStreak > 0 ? "You're on fire! Keep it up." : "Start learning today to begin your streak!"}
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Achievements Summary */}
+                    <div className={`lg:col-span-2 p-6 rounded-3xl border transition-all duration-500 ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10' : 'bg-white border-gray-100 shadow-sm'} flex flex-col h-full min-h-[240px]`}>
+                        <div className="flex items-center justify-between mb-8 shrink-0">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-purple-500/20 rounded-xl flex items-center justify-center text-purple-400">
+                                    <Award size={22} />
+                                </div>
+                                <h3 className={`text-lg font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>My Achievements</h3>
+                            </div>
+                            <span className="text-xs font-black bg-[#A3D861]/10 text-[#A3D861] px-4 py-1.5 rounded-full border border-[#A3D861]/20 shadow-sm">
+                                {achievements.length} UNLOCKED
+                            </span>
+                        </div>
+                        <div className="flex-1 flex flex-col justify-center">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {achievements.length > 0 ? achievements.map((ach, idx) => (
+                                    <div key={idx} className={`p-4 rounded-2xl border transition-all hover:scale-[1.02] cursor-default active:scale-95 ${theme === 'dark' ? 'bg-white/5 border-white/5 hover:border-[#A3D861]/30' : 'bg-gray-50 border-gray-100 hover:border-[#0395B2]/30'} flex items-center gap-4`}>
+                                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition-transform group-hover:rotate-12 ${theme === 'dark' ? 'bg-black/40 text-[#A3D861]' : 'bg-white text-[#0395B2]'}`}>
+                                            <Award size={24} />
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <p className={`text-xs font-black truncate ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{ach.title}</p>
+                                            <p className={`text-[10px] font-medium line-clamp-1 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>{ach.description}</p>
+                                        </div>
+                                    </div>
+                                )) : (
+                                    <div className={`col-span-full py-6 text-center rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 ${theme === 'dark' ? 'bg-black/20 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
+                                        <div className="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center text-gray-600 mb-2">
+                                            <Lock size={20} />
+                                        </div>
+                                        <p className="text-xs font-bold text-gray-500">No achievements earned yet</p>
+                                        <p className="text-[10px] text-gray-400">Complete your first lesson to earn a badge!</p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
 
     const renderMyLearning = () => (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-            {user.enrolledCourses && Array.isArray(user.enrolledCourses) && user.enrolledCourses.length > 0 ? (
-                user.enrolledCourses.map((enrollment, index) => (
-                    <DashboardCourseCard key={index} enrollment={enrollment} theme={theme} />
-                ))
-            ) : (
-                <div className={`col-span-full text-center py-20 border rounded-2xl ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/5' : 'bg-white border-gray-200'}`}>
-                    <BookOpen size={48} className={`mx-auto mb-4 ${theme === 'dark' ? 'text-gray-600' : 'text-gray-400'}`} />
-                    <h3 className={`text-xl font-bold mb-2 ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>No courses yet</h3>
-                    <p className={`mb-6 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-600'}`}>Start your learning journey today.</p>
-                    <button
-                        onClick={() => router.push('/courses')}
-                        className="px-6 py-3 bg-[#A3D861] text-black font-bold rounded-xl hover:bg-[#A3D861]/90 transition-colors"
-                    >
-                        Browse Courses
-                    </button>
+        <div className="space-y-12">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {enrolledCourses && enrolledCourses.length > 0 ? (
+                    enrolledCourses
+                        .filter(e => {
+                            const isTeamMember = enrolledCourses.some(ec => ec.planType === 'Team');
+                            if (!isTeamMember) return true; // Normal users see everything
+                            
+                            // Team members see Team cards OR courses officially marked as Team/Both
+                            const isGenericTeamCard = e.planType === 'Team' && !e.course;
+                            const coursePlanType = e.course?.planType || e.course?.plan_type;
+                            const isTeamCourse = e.course && (e.planType === 'Team' || coursePlanType === 'Team' || coursePlanType === 'Both');
+                            return isGenericTeamCard || isTeamCourse;
+                        })
+                        .map((enrollment, index) => (
+                            <DashboardCourseCard key={index} enrollment={enrollment} theme={theme} />
+                        ))
+                ) : (
+                    <div className={`col-span-full text-center py-20 border rounded-2xl ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/5' : 'bg-white border-gray-200'}`}>
+                        <BookOpen size={48} className={`mx-auto mb-4 ${theme === 'dark' ? 'text-gray-600' : 'text-gray-400'}`} />
+                        <h3 className={`text-xl font-bold mb-2 ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>No active enrollments</h3>
+                        <p className={`mb-6 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-600'}`}>Start your learning journey today.</p>
+                    </div>
+                )}
+            </div>
+
+            {availableCourses.length > 0 && (
+                <div className="space-y-6">
+                    <div className="flex items-center gap-3 border-l-4 border-[#A3D861] pl-4">
+                        <h2 className={`text-2xl font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>Team Access Library</h2>
+                        <span className="bg-[#A3D861]/10 text-[#A3D861] text-xs px-2 py-1 rounded font-bold">ALL UNLOCKED</span>
+                    </div>
+                    <p className={`text-sm ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>As a team member, you have free access to all these premium courses. Click any course to start learning immediately.</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                        {availableCourses.map((course, index) => (
+                            <DashboardCourseCard 
+                                key={`available-${index}`} 
+                                enrollment={{ 
+                                    course: course, 
+                                    progress: 0, 
+                                    planType: 'Team',
+                                    isSubscription: true
+                                }} 
+                                theme={theme} 
+                            />
+                        ))}
+                    </div>
                 </div>
             )}
         </div>
@@ -613,12 +798,196 @@ const StudentDashboardContent = () => {
         </div>
     );
 
+    const handleTaskSubmit = async (taskId, file) => {
+        const githubLink = githubLinks[taskId] || '';
+        if (!file && !githubLink) {
+            alert('Please provide either a file or a GitHub link');
+            return;
+        }
+        setIsSubmittingTask(true);
+        try {
+            const token = localStorage.getItem('token');
+            let url = null;
+
+            if (file) {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                // 1. Upload File
+                const uploadRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/upload`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}` },
+                    body: formData
+                });
+
+                if (uploadRes.ok) {
+                    const data = await uploadRes.json();
+                    url = data.url;
+                } else {
+                    let errMsg = 'File upload failed';
+                    try {
+                        const errData = await uploadRes.json();
+                        errMsg = errData.message || errMsg;
+                    } catch(e) {}
+                    alert(`Upload Error: ${errMsg}`);
+                    setIsSubmittingTask(false);
+                    return;
+                }
+            }
+                
+            // 2. Submit Task
+            const submitRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/tasks/${taskId}/submit`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ submissionUrl: url, githubLink })
+            });
+
+            if (submitRes.ok) {
+                const updatedTask = await submitRes.json();
+                setStudentTasks(prev => prev.map(t => t._id === taskId ? updatedTask : t));
+                alert('Task submitted successfully!');
+            } else {
+                alert('Failed to submit task data');
+            }
+        } catch (error) {
+            console.error("Error submitting task:", error);
+            alert('An error occurred during submission');
+        } finally {
+            setIsSubmittingTask(false);
+        }
+    };
+
+    const renderTasks = () => (
+        <div className="space-y-8 animate-in fade-in duration-700">
+            <div className="flex flex-col gap-2">
+                <h2 className={`text-3xl font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>My Tasks</h2>
+                <p className={`${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>Complete and upload your assigned tasks here.</p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6">
+                {studentTasks.length > 0 ? studentTasks.map((task) => (
+                    <div key={task._id} className={`p-6 rounded-3xl border transition-all ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10' : 'bg-white border-gray-100 shadow-sm'}`}>
+                        <div className="flex flex-col md:flex-row justify-between gap-6">
+                            <div className="flex-1 space-y-4">
+                                <div className="flex items-center gap-3">
+                                    <div className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                                        task.status === 'Pending' ? 'bg-yellow-500/10 text-yellow-500' :
+                                        task.status === 'Submitted' ? 'bg-blue-500/10 text-blue-500' :
+                                        task.status === 'Completed' ? 'bg-[#A3D861]/10 text-[#A3D861]' : 'bg-red-500/10 text-red-500'
+                                    }`}>
+                                        {task.status}
+                                    </div>
+                                    <span className="text-[10px] text-gray-500 font-bold uppercase">Due: {new Date(task.dueDate).toLocaleDateString()}</span>
+                                </div>
+                                <h3 className={`text-xl font-bold ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{task.title}</h3>
+                                <p className={`text-sm ${theme === 'dark' ? 'text-gray-400' : 'text-gray-600'}`}>{task.description}</p>
+                                
+                                {task.feedback && (
+                                    <div className={`p-4 rounded-2xl border ${theme === 'dark' ? 'bg-white/5 border-white/5' : 'bg-gray-50 border-gray-100'}`}>
+                                        <p className="text-[10px] font-black text-[#A3D861] uppercase mb-1">Instructor Feedback</p>
+                                        <p className={`text-sm italic ${theme === 'dark' ? 'text-gray-300' : 'text-gray-700'}`}>"{task.feedback}"</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="md:w-64 flex flex-col justify-center items-center gap-4 border-t md:border-t-0 md:border-l border-white/5 pt-6 md:pt-0 md:pl-6">
+                                {task.status === 'Pending' || task.status === 'Rejected' ? (
+                                    <div className="w-full space-y-3">
+                                        <input
+                                            type="url"
+                                            placeholder="GitHub Repository Link"
+                                            className={`w-full bg-transparent border-b-2 px-2 py-2 text-sm outline-none transition-all ${theme === 'dark' ? 'border-white/10 focus:border-[#A3D861] text-white placeholder-gray-500' : 'border-gray-200 focus:border-[#A3D861] text-gray-900 placeholder-gray-400'}`}
+                                            value={githubLinks[task._id] || ''}
+                                            onChange={(e) => setGithubLinks({...githubLinks, [task._id]: e.target.value})}
+                                            disabled={isSubmittingTask}
+                                        />
+                                        <label className={`block w-full text-center py-3 rounded-xl border-2 border-dashed cursor-pointer transition-all ${theme === 'dark' ? 'border-white/10 hover:border-[#A3D861]/50 bg-white/5' : 'border-gray-200 hover:border-[#A3D861]/50 bg-gray-50'}`}>
+                                            <input
+                                                type="file"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    if (e.target.files[0]) setSelectedFiles({...selectedFiles, [task._id]: e.target.files[0]});
+                                                }}
+                                                disabled={isSubmittingTask}
+                                            />
+                                            <div className="flex flex-col items-center gap-2">
+                                                <Download size={20} className="text-gray-400 rotate-180" />
+                                                <span className="text-xs font-bold text-gray-400">
+                                                    {selectedFiles[task._id] ? selectedFiles[task._id].name : 'Choose File'}
+                                                </span>
+                                            </div>
+                                        </label>
+                                        <button 
+                                            onClick={() => handleTaskSubmit(task._id, selectedFiles[task._id])}
+                                            disabled={isSubmittingTask}
+                                            className="w-full py-2 bg-[#A3D861] text-black font-bold rounded-xl hover:bg-[#A3D861]/90 transition-all text-sm disabled:opacity-50"
+                                        >
+                                            {isSubmittingTask ? 'Submitting...' : 'Submit Task'}
+                                        </button>
+                                        <p className="text-[10px] text-center text-gray-500">Max file size: 5MB (PDF, DOCX, ZIP, JPG)</p>
+                                    </div>
+                                ) : (
+                                    <div className="text-center space-y-3">
+                                        <div className="w-12 h-12 bg-[#A3D861]/20 rounded-full flex items-center justify-center text-[#A3D861] mx-auto">
+                                            <Award size={24} />
+                                        </div>
+                                        <div>
+                                            <p className={`text-sm font-bold ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>
+                                                {task.status === 'Submitted' ? 'Under Review' : 'Task Completed'}
+                                            </p>
+                                            <p className="text-[10px] text-gray-500">
+                                                Submitted on {new Date(task.submittedAt).toLocaleDateString()}
+                                            </p>
+                                        </div>
+                                        {task.submissionUrl && (
+                                            <a
+                                                href={task.submissionUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-xs text-[#0395B2] hover:underline flex items-center justify-center gap-1"
+                                            >
+                                                View File Submission <FileText size={12} />
+                                            </a>
+                                        )}
+                                        {task.githubLink && (
+                                            <a
+                                                href={task.githubLink}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-xs text-[#A3D861] hover:underline flex items-center justify-center gap-1 mt-1"
+                                            >
+                                                View GitHub Repository <Github size={12} />
+                                            </a>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )) : (
+                    <div className={`p-20 text-center border-2 border-dashed rounded-3xl ${theme === 'dark' ? 'bg-black/20 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
+                        <FileText size={48} className="mx-auto mb-4 text-gray-600 opacity-20" />
+                        <h3 className={`text-xl font-bold mb-2 ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>No Tasks Assigned</h3>
+                        <p className="text-gray-500">When your instructor assigns a task, it will appear here.</p>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
     const renderContent = () => {
         switch (activeTab) {
             case 'recorded':
                 return renderMyLearning();
+            case 'live-classes':
+                return <LiveClassesSection theme={theme} user={user} />;
             case 'certificates':
                 return renderCertificates();
+            case 'tasks':
+                return renderTasks();
             case 'profile':
                 return renderProfile();
             case 'settings':
@@ -668,10 +1037,24 @@ const StudentDashboardContent = () => {
                         theme={theme}
                     />
                     <NavItem
+                        icon={<Video size={20} />}
+                        label="Live Classes"
+                        active={activeTab === 'live-classes'}
+                        onClick={() => { setActiveTab('live-classes'); setSidebarOpen(false); }}
+                        theme={theme}
+                    />
+                    <NavItem
                         icon={<Award size={20} />}
                         label="Certificates"
                         active={activeTab === 'certificates'}
                         onClick={() => { setActiveTab('certificates'); setSidebarOpen(false); }}
+                        theme={theme}
+                    />
+                    <NavItem
+                        icon={<FileText size={20} />}
+                        label="My Tasks"
+                        active={activeTab === 'tasks'}
+                        onClick={() => { setActiveTab('tasks'); setSidebarOpen(false); }}
                         theme={theme}
                     />
                     <NavItem
@@ -781,86 +1164,28 @@ const StudentDashboardContent = () => {
                 </header>
 
                 {/* Content Area */}
-                {/* Gamification Section */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10 items-stretch">
-                    {/* Streak Card */}
-                    <div className={`p-6 rounded-3xl border transition-all duration-500 ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10' : 'bg-white border-gray-100 shadow-sm'} relative overflow-hidden group flex flex-col h-full min-h-[20px]`}>
-                        <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity translate-x-1/4 -translate-y-1/4 rotate-12">
-                            <Flame size={180} fill="#A3D861" />
-                        </div>
-                        <div className="relative z-10 flex flex-col h-full">
-                            <div className="flex items-center gap-4 mb-6">
-                                <div className="w-14 h-14 bg-[#A3D861]/20 rounded-2xl flex items-center justify-center text-[#A3D861] shadow-lg shadow-[#A3D861]/10">
-                                    <Flame size={28} fill="currentColor" />
-                                </div>
-                                <div>
-                                    <h3 className={`text-xs font-bold uppercase tracking-wider ${theme === 'dark' ? 'text-gray-500' : 'text-gray-400'}`}>Learning Streak</h3>
-                                    <div className="flex items-baseline gap-2">
-                                        <span className={`text-4xl font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{streakData.currentStreak}</span>
-                                        <span className="text-sm font-bold text-[#A3D861]">DAYS</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="space-y-3 mt-auto">
-                                <div className="flex justify-between text-[11px] font-bold uppercase tracking-tighter">
-                                    <span className={theme === 'dark' ? 'text-gray-500' : 'text-gray-400'}>Next Goal: 7 Days</span>
-                                    <span className="text-[#A3D861]">{Math.round(Math.min(100, (streakData.currentStreak / 7) * 100))}%</span>
-                                </div>
-                                <div className={`w-full h-2.5 rounded-full overflow-hidden ${theme === 'dark' ? 'bg-white/5' : 'bg-gray-100'}`}>
-                                    <div
-                                        className="h-full bg-gradient-to-r from-[#A3D861] via-[#8BC34A] to-[#A3D861] bg-[length:200%_auto] animate-gradient transition-all duration-1000"
-                                        style={{ width: `${Math.min(100, (streakData.currentStreak / 7) * 100)}%` }}
-                                    ></div>
-                                </div>
-                                <p className={`text-[10px] ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'} italic`}>
-                                    {streakData.currentStreak > 0 ? "You're on fire! Keep it up." : "Start learning today to begin your streak!"}
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Achievements Summary */}
-                    <div className={`lg:col-span-2 p-6 rounded-3xl border transition-all duration-500 ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10' : 'bg-white border-gray-100 shadow-sm'} flex flex-col h-full min-h-[240px]`}>
-                        <div className="flex items-center justify-between mb-8 shrink-0">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 bg-purple-500/20 rounded-xl flex items-center justify-center text-purple-400">
-                                    <Award size={22} />
-                                </div>
-                                <h3 className={`text-lg font-black ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>My Achievements</h3>
-                            </div>
-                            <span className="text-xs font-black bg-[#A3D861]/10 text-[#A3D861] px-4 py-1.5 rounded-full border border-[#A3D861]/20 shadow-sm">
-                                {achievements.length} UNLOCKED
-                            </span>
-                        </div>
-                        <div className="flex-1 flex flex-col justify-center">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                                {achievements.length > 0 ? achievements.map((ach, idx) => (
-                                    <div key={idx} className={`p-4 rounded-2xl border transition-all hover:scale-[1.02] cursor-default active:scale-95 ${theme === 'dark' ? 'bg-white/5 border-white/5 hover:border-[#A3D861]/30' : 'bg-gray-50 border-gray-100 hover:border-[#0395B2]/30'} flex items-center gap-4`}>
-                                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition-transform group-hover:rotate-12 ${theme === 'dark' ? 'bg-black/40 text-[#A3D861]' : 'bg-white text-[#0395B2]'}`}>
-                                            <Award size={24} />
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className={`text-xs font-black truncate ${theme === 'dark' ? 'text-white' : 'text-gray-900'}`}>{ach.title}</p>
-                                            <p className={`text-[10px] font-medium line-clamp-1 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>{ach.description}</p>
-                                        </div>
-                                    </div>
-                                )) : (
-                                    <div className={`col-span-full py-6 text-center rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 ${theme === 'dark' ? 'bg-black/20 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
-                                        <div className="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center text-gray-600 mb-2">
-                                            <Lock size={20} />
-                                        </div>
-                                        <p className="text-xs font-bold text-gray-500">No achievements earned yet</p>
-                                        <p className="text-[10px] text-gray-400">Complete your first lesson to earn a badge!</p>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                </div>
 
                 <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
                     {renderContent()}
                 </div>
+
+                {/* Floating WhatsApp Button */}
+                <a 
+                    href="https://wa.me/917397224592" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="fixed bottom-6 right-6 bg-[#25D366] text-white p-4 rounded-full shadow-2xl hover:scale-110 transition-transform z-50 flex items-center justify-center cursor-pointer hover:shadow-[#25D366]/50 group"
+                    title="Chat with Mentor"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" className="w-7 h-7 fill-current">
+                        <path d="M380.9 97.1C339 55.1 283.2 32 223.9 32c-122.4 0-222 99.6-222 222 0 39.1 10.2 77.3 29.6 111L0 480l117.7-30.9c32.4 17.7 68.9 27 106.1 27h.1c122.3 0 224.1-99.6 224.1-222 0-59.3-25.2-115-67.1-157zM223.9 413.2c-33.2 0-65.7-8.9-94-25.7l-6.7-4-69.8 18.3L72 334.1l-4.4-7c-18.5-29.4-28.2-63.3-28.2-98.2 0-101.7 82.8-184.5 184.6-184.5 49.3 0 95.6 19.2 130.4 54.1 34.8 34.9 56.2 81.2 56.1 130.5 0 101.8-84.9 184.2-186.6 184.2zm101.2-138.2c-5.5-2.8-32.8-16.2-37.9-18-5.1-1.9-8.8-2.8-12.5 2.8-3.7 5.6-14.3 18-17.6 21.8-3.2 3.7-6.5 4.2-12 1.4-32.6-16.3-54-29.1-75.5-66-5.7-9.8 5.7-9.1 16.3-30.3 1.8-3.7.9-6.9-.5-9.7-1.4-2.8-12.5-30.1-17.1-41.2-4.5-10.8-9.1-9.3-12.5-9.5-3.2-.2-6.9-.2-10.6-.2-3.7 0-9.7 1.4-14.8 6.9-5.1 5.6-19.4 19-19.4 46.3 0 27.3 19.9 53.7 22.6 57.4 2.8 3.7 39.1 59.7 94.8 83.8 35.2 15.2 49 16.5 66.6 13.9 10.7-1.6 32.8-13.4 37.4-26.4 4.6-13 4.6-24.1 3.2-26.4-1.3-2.5-5-3.9-10.5-6.6z"/>
+                    </svg>
+                    
+                    {/* Tooltip */}
+                    <span className="absolute right-full mr-4 bg-black/80 backdrop-blur text-white text-xs font-bold px-3 py-2 rounded-lg whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none border border-white/10 hidden md:block">
+                        Chat with Mentor
+                    </span>
+                </a>
 
             </main>
         </div>
@@ -884,7 +1209,7 @@ const DashboardCourseCard = ({ enrollment, theme }) => {
     const course = enrollment.course;
 
     // Handle cases where course data might be missing (deleted course)
-    if (!course) return null;
+    if (!course && enrollment.planType !== 'Team') return null;
 
     const progress = enrollment.progress || 0;
 
@@ -892,18 +1217,35 @@ const DashboardCourseCard = ({ enrollment, theme }) => {
         <div className={`border rounded-2xl overflow-hidden transition-all group ${theme === 'dark' ? 'bg-[#0a0f1a] border-white/10 hover:border-[#A3D861]/30' : 'bg-white border-gray-200 hover:border-[#A3D861] shadow-sm'}`}>
             {/* Image Area */}
             <div className="relative h-40 bg-gray-800 overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-br from-[#0395B2]/20 to-[#A3D861]/20"></div>
-                <div className="absolute top-4 right-4 bg-black/60 backdrop-blur-md px-2 py-1 rounded text-xs font-bold text-white border border-white/10">
-                    {course.level || 'All Levels'}
+                {course?.thumbnail ? (
+                    <img
+                        src={course.thumbnail}
+                        alt={course.title}
+                        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                    />
+                ) : (
+                    <div className="absolute inset-0 bg-gradient-to-br from-[#0395B2]/20 to-[#A3D861]/20 flex items-center justify-center">
+                        <Users size={48} className="text-white/20" />
+                    </div>
+                )}
+                <div className="absolute top-4 right-4 flex flex-col gap-2 items-end">
+                    <div className="bg-black/60 backdrop-blur-md px-2 py-1 rounded text-xs font-bold text-white border border-white/10">
+                        {course?.level || 'All Levels'}
+                    </div>
+                    {enrollment.planType === 'Team' && (
+                        <div className="bg-[#A3D861] text-black px-2 py-1 rounded text-[10px] font-black uppercase tracking-tighter shadow-lg shadow-[#A3D861]/20">
+                            Team Plan
+                        </div>
+                    )}
                 </div>
             </div>
 
             <div className="p-5">
                 <h3 className={`text-lg font-bold mb-2 line-clamp-1 transition-colors ${theme === 'dark' ? 'text-white group-hover:text-[#A3D861]' : 'text-gray-900 group-hover:text-[#0395B2]'}`}>
-                    {course.title}
+                    {course ? course.title : 'Organization-Wide Subscription'}
                 </h3>
                 <div className="flex items-center gap-2 mb-4">
-                    {course.instructorImage && (
+                    {course?.instructorImage && (
                         <img
                             src={course.instructorImage}
                             alt={course.instructor}
@@ -911,7 +1253,7 @@ const DashboardCourseCard = ({ enrollment, theme }) => {
                         />
                     )}
                     <p className={`text-sm line-clamp-1 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>
-                        {course.instructor}
+                        {course ? course.instructor : 'Nim Academy Team'}
                     </p>
                 </div>
 
@@ -959,10 +1301,17 @@ const DashboardCourseCard = ({ enrollment, theme }) => {
                 })()}
 
                 <button
-                    onClick={() => router.push(`/classroom?courseId=${course.id || course._id}`)}
+                    onClick={() => {
+                        if (course) {
+                            router.push(`/classroom?courseId=${course.id || course._id}`);
+                        } else {
+                            // If it's a general team sub, maybe go to courses list or show a message
+                            router.push('/courses');
+                        }
+                    }}
                     className={`w-full py-3 rounded-xl border transition-all font-bold flex items-center justify-center gap-2 ${theme === 'dark' ? 'bg-white/5 border-white/10 hover:bg-[#A3D861] hover:text-black hover:border-[#A3D861]' : 'bg-gray-50 border-gray-200 hover:bg-[#A3D861] hover:text-black hover:border-[#A3D861]'}`}
                 >
-                    {progress > 0 ? 'Continue Learning' : 'Start Course'} <Play size={16} fill="currentColor" />
+                    {course ? (progress > 0 ? 'Continue Learning' : 'Start Course') : 'Browse All Courses'} <Play size={16} fill="currentColor" />
                 </button>
             </div>
         </div>

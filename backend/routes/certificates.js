@@ -6,11 +6,24 @@ const { protect, admin } = require('../middleware/auth');
 // Initialize Supabase
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
-const supabase = createClient(supabaseUrl, supabaseKey);
+
+let supabase = null;
+if (supabaseUrl && supabaseKey) {
+    try {
+        supabase = createClient(supabaseUrl, supabaseKey);
+    } catch (err) {
+        console.error('❌ Failed to initialize Supabase client in certificates routes:', err.message);
+    }
+} else {
+    console.warn('⚠️ SUPABASE_URL or SUPABASE_KEY missing. Certificates routes will be disabled.');
+}
 
 // POST /api/certificates/issue
 // Body: { userId, courseId, certificateUrl }
 router.post('/issue', protect, admin, async (req, res) => {
+    if (!supabase) {
+        return res.status(503).json({ message: 'Certificates service currently unavailable' });
+    }
     const { userId, courseId, certificateUrl } = req.body;
 
     if (!userId || !courseId || !certificateUrl) {

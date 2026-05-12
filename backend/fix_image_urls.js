@@ -13,7 +13,7 @@ async function fixUrls() {
         let updateCount = 0;
         for (const course of courses) {
             if (course.thumbnail && course.thumbnail.includes('localhost:5000')) {
-                const newUrl = course.thumbnail.replace('http://localhost:5000', 'https://student-dashboard-backend-1-xqzv.onrender.com');
+                const newUrl = course.thumbnail.replace('http://localhost:5000', 'https://student-dashboard-backend-7lca.onrender.com');
                 await Course.updateOne({ _id: course._id }, { $set: { thumbnail: newUrl } });
                 updateCount++;
                 console.log(`Updated course: ${course.title}`);

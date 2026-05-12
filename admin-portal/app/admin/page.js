@@ -9,8 +9,12 @@ import EditUserModal from '../../components/admin/EditUserModal';
 import CouponManager from '../../components/admin/CouponManager';
 
 import CertificateManager from '../../components/admin/CertificateManager';
-import { Users, BookOpen, Activity, Plus, Settings, GraduationCap, Pencil, Download, FileText, User, Menu, X as CloseIcon } from 'lucide-react';
+import LiveClassManager from '../../components/admin/LiveClassManager';
+import { Users, BookOpen, Activity, MessageSquare, Plus, Settings, GraduationCap, Pencil, Download, FileText, User, Menu, X as CloseIcon, Trash2, Save, Star, Video, Github } from 'lucide-react';
 import { API_URL } from '../../lib/apiConfig';
+import { supabase } from '../../lib/supabase';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 // Recharts unused after removing dashboards
 
 export default function AdminPage() {
@@ -27,10 +31,29 @@ export default function AdminPage() {
     const [isEditUserModalOpen, setIsEditUserModalOpen] = useState(false);
     const [userToEdit, setUserToEdit] = useState(null);
 
+    // Business Hub State
+    const [leads, setLeads] = useState([]);
+    const [businessEnrollments, setBusinessEnrollments] = useState([]);
+
+    // Lead Edit Modal State
+    const [isEditLeadModalOpen, setIsEditLeadModalOpen] = useState(false);
+    const [leadToEdit, setLeadToEdit] = useState(null);
+    const [editLeadForm, setEditLeadForm] = useState({ full_name: '', email: '', company: '', size: '', goal: '', message: '', mobile_number: '', status: 'New' });
+
+    // Team Sub Edit Modal State
+    const [isEditTeamSubModalOpen, setIsEditTeamSubModalOpen] = useState(false);
+    const [teamSubToEdit, setTeamSubToEdit] = useState(null); // { sub, idx }
+    const [editTeamSubForm, setEditTeamSubForm] = useState({ name: '', email: '', phone: '', seatCount: 1, amountPaid: 0 });
+
     // Announcement State
     const [announcement, setAnnouncement] = useState('');
     // Hero Image State
     const [heroImage, setHeroImage] = useState('');
+
+    // Task State
+    const [tasks, setTasks] = useState([]);
+    const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false);
+    const [taskForm, setTaskForm] = useState({ title: '', description: '', assignedTo: '', dueDate: '', courseId: '' });
 
     // Instructor State
     const [instructors, setInstructors] = useState([]);
@@ -43,12 +66,14 @@ export default function AdminPage() {
                 const token = localStorage.getItem('token');
                 const headers = { 'Authorization': `Bearer ${token}` };
 
-                const [usersRes, coursesRes, settingsRes, instructorsRes, heroRes] = await Promise.all([
+                const [usersRes, coursesRes, settingsRes, instructorsRes, heroRes, leadsRes, businessEnrollmentsRes] = await Promise.all([
                     fetch(`${API_URL}/api/users`, { headers }),
                     fetch(`${API_URL}/api/courses`, { headers }),
                     fetch(`${API_URL}/api/settings/announcement`, { headers }),
                     fetch(`${API_URL}/api/instructors`, { headers }),
-                    fetch(`${API_URL}/api/settings/hero-image`, { headers })
+                    fetch(`${API_URL}/api/settings/hero-image`, { headers }),
+                    fetch(`${API_URL}/api/leads`, { headers }),
+                    fetch(`${API_URL}/api/admin/business-enrollments`, { headers })
                 ]);
 
                 if (usersRes.ok) {
@@ -71,6 +96,21 @@ export default function AdminPage() {
                     const heroData = await heroRes.json();
                     setHeroImage(heroData.url || '');
                 }
+                if (leadsRes.ok) {
+                    const data = await leadsRes.json();
+                    setLeads(Array.isArray(data) ? data : []);
+                }
+                if (businessEnrollmentsRes.ok) {
+                    const data = await businessEnrollmentsRes.json();
+                    setBusinessEnrollments(Array.isArray(data) ? data : []);
+                }
+
+                // Fetch Tasks
+                const tasksRes = await fetch(`${API_URL}/api/tasks/admin`, { headers });
+                if (tasksRes.ok) {
+                    const data = await tasksRes.json();
+                    setTasks(Array.isArray(data) ? data : []);
+                }
 
             } catch (error) {
                 console.error("Failed to fetch admin data:", error);
@@ -81,6 +121,141 @@ export default function AdminPage() {
 
         fetchData();
     }, []);
+
+    const updateLeadStatus = async (id, status) => {
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/leads/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ status })
+            });
+            if (res.ok) {
+                const updatedLead = await res.json();
+                setLeads(prev => prev.map(l => l.id === id ? updatedLead : l));
+            }
+        } catch (error) {
+            console.error("Failed to update lead status:", error);
+        }
+    };
+
+    const openEditLead = (lead) => {
+        setLeadToEdit(lead);
+        setEditLeadForm({
+            full_name: lead.full_name || lead.name || '',
+            email: lead.email || '',
+            company: lead.company || lead.organization || '',
+            size: lead.size || '',
+            goal: lead.goal || '',
+            message: lead.message || '',
+            mobile_number: lead.mobile_number || lead.mobile || '',
+            status: lead.status || 'New'
+        });
+        setIsEditLeadModalOpen(true);
+    };
+
+    const saveEditLead = async () => {
+        if (!leadToEdit) return;
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/leads/${leadToEdit.id}/edit`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(editLeadForm)
+            });
+            if (res.ok) {
+                const updated = await res.json();
+                setLeads(prev => prev.map(l => l.id === leadToEdit.id ? updated : l));
+                setIsEditLeadModalOpen(false);
+                setLeadToEdit(null);
+            } else {
+                alert('Failed to save lead. Please try again.');
+            }
+        } catch (err) {
+            console.error('Error saving lead:', err);
+        }
+    };
+
+    const deleteLead = async (id) => {
+        if (!window.confirm('Are you sure you want to delete this lead? This action cannot be undone.')) return;
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/leads/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                setLeads(prev => prev.filter(l => l.id !== id));
+            } else {
+                alert('Failed to delete lead.');
+            }
+        } catch (err) {
+            console.error('Error deleting lead:', err);
+        }
+    };
+
+    const deleteTeamSub = async (userId, enrollmentIdx) => {
+        if (!window.confirm('Are you sure you want to remove this team subscription? This cannot be undone.')) return;
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/admin/team-subscriptions/${userId}/${enrollmentIdx}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (res.ok) {
+                // Re-fetch business enrollments
+                const refreshRes = await fetch(`${API_URL}/api/admin/business-enrollments`, { headers: { 'Authorization': `Bearer ${token}` } });
+                if (refreshRes.ok) {
+                    const data = await refreshRes.json();
+                    setBusinessEnrollments(Array.isArray(data) ? data : []);
+                }
+            } else {
+                alert('Failed to delete team subscription.');
+            }
+        } catch (err) {
+            console.error('Error deleting team sub:', err);
+        }
+    };
+
+    const openEditTeamSub = (sub, idx) => {
+        setTeamSubToEdit({ sub, idx });
+        setEditTeamSubForm({
+            name: sub.contactDetails?.name || sub.userName || '',
+            email: sub.contactDetails?.email || sub.userEmail || '',
+            phone: sub.contactDetails?.phone || '',
+            seatCount: sub.seatCount || 1,
+            amountPaid: sub.amountPaid || 0
+        });
+        setIsEditTeamSubModalOpen(true);
+    };
+
+    const saveEditTeamSub = async () => {
+        if (!teamSubToEdit) return;
+        const { sub, idx } = teamSubToEdit;
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/admin/team-subscriptions/${sub.userId}/${idx}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(editTeamSubForm)
+            });
+            if (res.ok) {
+                // Re-fetch to get fresh data
+                const refreshRes = await fetch(`${API_URL}/api/admin/business-enrollments`, { headers: { 'Authorization': `Bearer ${token}` } });
+                if (refreshRes.ok) {
+                    const data = await refreshRes.json();
+                    setBusinessEnrollments(Array.isArray(data) ? data : []);
+                }
+                setIsEditTeamSubModalOpen(false);
+                setTeamSubToEdit(null);
+            } else {
+                alert('Failed to update team subscription.');
+            }
+        } catch (err) {
+            console.error('Error saving team sub:', err);
+        }
+    };
+
 
     const handleBroadcast = async () => {
         try {
@@ -118,17 +293,19 @@ export default function AdminPage() {
 
         try {
             const token = localStorage.getItem('token');
-            // 1. Upload File
-            const uploadRes = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
+            // 1. Upload File to Supabase
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data: uploadData, error: uploadError } = await supabase.storage
+                .from('course-assets')
+                .upload(fileName, file);
 
-            if (uploadRes.ok) {
-                const data = await uploadRes.json();
-                const imageUrl = data.url;
+            if (uploadError) throw uploadError;
 
+            const { data: { publicUrl: imageUrl } } = supabase.storage
+                .from('course-assets')
+                .getPublicUrl(fileName);
+
+            if (imageUrl) {
                 // 2. Update Setting
                 const settingRes = await fetch(`${API_URL}/api/settings/hero-image`, {
                     method: 'PUT',
@@ -196,26 +373,21 @@ export default function AdminPage() {
     const [uploadingImage, setUploadingImage] = useState(false);
 
     const handleFileUpload = async (file) => {
-        const formData = new FormData();
-        formData.append('file', file);
-
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data, error } = await supabase.storage
+                .from('course-assets')
+                .upload(fileName, file);
 
-            if (response.ok) {
-                const data = await response.json();
-                return data.url;
-            } else {
-                console.error('Upload failed');
-                return null;
-            }
+            if (error) throw error;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('course-assets')
+                .getPublicUrl(fileName);
+
+            return publicUrl;
         } catch (error) {
-            console.error('Error uploading file:', error);
+            console.error('Supabase upload error:', error);
             return null;
         }
     };
@@ -290,6 +462,322 @@ export default function AdminPage() {
         }
     };
 
+    // --- TASK HANDLERS ---
+    const handleAddTask = async (e) => {
+        e.preventDefault();
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/tasks`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify(taskForm)
+            });
+
+            if (res.ok) {
+                const newTask = await res.json();
+                setTasks(prev => [newTask, ...prev]);
+                setIsAddTaskModalOpen(false);
+                setTaskForm({ title: '', description: '', assignedTo: '', dueDate: '', courseId: '' });
+                alert('Task assigned successfully!');
+            } else {
+                alert('Failed to assign task');
+            }
+        } catch (error) {
+            console.error("Error adding task:", error);
+        }
+    };
+
+    const handleDeleteTask = async (id) => {
+        if (!window.confirm('Are you sure you want to delete this task?')) return;
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/tasks/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+
+            if (res.ok) {
+                setTasks(prev => prev.filter(t => t._id !== id));
+            } else {
+                alert('Failed to delete task');
+            }
+        } catch (error) {
+            console.error("Error deleting task:", error);
+        }
+    };
+
+    const handleGradeTask = async (id, status, feedback) => {
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`${API_URL}/api/tasks/${id}/grade`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ status, feedback })
+            });
+
+            if (res.ok) {
+                const updatedTask = await res.json();
+                setTasks(prev => prev.map(t => t._id === id ? updatedTask : t));
+                alert('Task graded successfully!');
+            } else {
+                alert('Failed to grade task');
+            }
+        } catch (error) {
+            console.error("Error grading task:", error);
+        }
+    };
+
+    // --- REPORT UTILITIES ---
+    const exportCSV = (data, filename) => {
+        if (!data || data.length === 0) {
+            alert("No data available to export.");
+            return;
+        }
+
+        // Get headers from first object keys
+        const headers = Object.keys(data[0]).join(",") + "\n";
+
+        // Map data to rows
+        const csvRows = data.map(row => {
+            return Object.values(row).map(value => {
+                // Escape commas and wrap in quotes if necessary
+                const strValue = String(value || "");
+                if (strValue.includes(",") || strValue.includes("\"") || strValue.includes("\n")) {
+                    return `"${strValue.replace(/"/g, '""')}"`;
+                }
+                return strValue;
+            }).join(",");
+        }).join("\n");
+
+        const csvContent = headers + csvRows;
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.setAttribute("href", url);
+        link.setAttribute("download", filename);
+        link.style.visibility = "hidden";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    const exportPDF = (data, filename, title) => {
+        if (!data || data.length === 0) {
+            alert("No data available to export.");
+            return;
+        }
+
+        const doc = new jsPDF();
+        
+        // Add Title
+        doc.setFontSize(18);
+        doc.text(title, 14, 22);
+        doc.setFontSize(11);
+        doc.setTextColor(100);
+        
+        // Add Timestamp
+        const timestamp = new Date().toLocaleString();
+        doc.text(`Generated on: ${timestamp}`, 14, 30);
+
+        // Prepare table data
+        const headers = [Object.keys(data[0]).map(h => h.charAt(0).toUpperCase() + h.slice(1))];
+        const body = data.map(obj => Object.values(obj));
+
+        autoTable(doc, {
+            startY: 35,
+            head: headers,
+            body: body,
+            theme: 'grid',
+            headStyles: { fillColor: [3, 149, 178], textColor: 255, fontStyle: 'bold' },
+            alternateRowStyles: { fillColor: [245, 245, 245] },
+            margin: { top: 35 },
+        });
+
+        doc.save(filename);
+    };
+
+    const renderTasks = () => (
+        <div className="space-y-6">
+            <div className="flex justify-between items-center">
+                <h2 className="text-2xl font-black text-white">Task Management</h2>
+                <button
+                    onClick={() => setIsAddTaskModalOpen(true)}
+                    className="flex items-center gap-2 px-6 py-3 bg-[#A3D861] text-black font-bold rounded-xl hover:scale-105 transition-all shadow-[0_0_20px_rgba(163,216,97,0.3)]"
+                >
+                    <Plus size={18} /> Assign New Task
+                </button>
+            </div>
+
+            <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-hidden">
+                <div className="overflow-x-auto">
+                    <table className="w-full text-left text-gray-400">
+                        <thead className="bg-white/5 text-white uppercase text-xs">
+                            <tr>
+                                <th className="px-6 py-4">Task Details</th>
+                                <th className="px-6 py-4">Assigned To</th>
+                                <th className="px-6 py-4">Due Date</th>
+                                <th className="px-6 py-4">Status</th>
+                                <th className="px-6 py-4 text-center">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                            {tasks.map((task) => {
+                                const assignedUser = users.find(u => u.id === task.assignedTo || u._id === task.assignedTo);
+                                return (
+                                    <tr key={task._id} className="hover:bg-white/5 transition-colors">
+                                        <td className="px-6 py-4">
+                                            <div className="font-bold text-white">{task.title}</div>
+                                            <div className="text-xs text-gray-500 line-clamp-1">{task.description}</div>
+                                        </td>
+                                        <td className="px-6 py-4">
+                                            <div className="text-white font-medium">{assignedUser ? assignedUser.fullName : 'Unknown Student'}</div>
+                                            <div className="text-xs text-gray-500">{assignedUser ? assignedUser.email : task.assignedTo}</div>
+                                        </td>
+                                        <td className="px-6 py-4 text-sm">
+                                            {new Date(task.dueDate).toLocaleDateString()}
+                                        </td>
+                                        <td className="px-6 py-4">
+                                            <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-widest ${
+                                                task.status === 'Pending' ? 'bg-yellow-500/10 text-yellow-500' :
+                                                task.status === 'Submitted' ? 'bg-blue-500/10 text-blue-500' :
+                                                task.status === 'Completed' ? 'bg-[#A3D861]/10 text-[#A3D861]' : 'bg-red-500/10 text-red-500'
+                                            }`}>
+                                                {task.status}
+                                            </span>
+                                        </td>
+                                        <td className="px-6 py-4">
+                                            <div className="flex items-center justify-center gap-2">
+                                                {task.submissionUrl && (
+                                                    <a
+                                                        href={task.submissionUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="p-2 rounded-lg bg-blue-500/10 text-blue-400 hover:bg-blue-500/30 transition-all"
+                                                        title="View File Submission"
+                                                    >
+                                                        <Download size={14} />
+                                                    </a>
+                                                )}
+                                                {task.githubLink && (
+                                                    <a
+                                                        href={task.githubLink}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="p-2 rounded-lg bg-[#A3D861]/10 text-[#A3D861] hover:bg-[#A3D861]/30 transition-all"
+                                                        title="View GitHub Repository"
+                                                    >
+                                                        <Github size={14} />
+                                                    </a>
+                                                )}
+                                                {task.status === 'Submitted' && (
+                                                    <button
+                                                        onClick={() => {
+                                                            const feedback = prompt('Enter feedback:');
+                                                            if (feedback === null) return;
+                                                            const status = confirm('Approve this task?') ? 'Completed' : 'Rejected';
+                                                            handleGradeTask(task._id, status, feedback);
+                                                        }}
+                                                        className="p-2 rounded-lg bg-[#A3D861]/10 text-[#A3D861] hover:bg-[#A3D861]/30 transition-all"
+                                                        title="Grade Task"
+                                                    >
+                                                        <Star size={14} />
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={() => handleDeleteTask(task._id)}
+                                                    className="p-2 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/30 transition-all"
+                                                    title="Delete Task"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                            {tasks.length === 0 && (
+                                <tr>
+                                    <td colSpan="5" className="px-6 py-10 text-center text-gray-500 italic">No tasks assigned yet.</td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {/* Add Task Modal */}
+            {isAddTaskModalOpen && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+                    <div className="bg-[#0a0f1a] border border-white/10 rounded-3xl p-8 w-full max-w-md animate-in zoom-in duration-300">
+                        <div className="flex justify-between items-center mb-6">
+                            <h3 className="text-xl font-bold text-white">Assign Task</h3>
+                            <button onClick={() => setIsAddTaskModalOpen(false)} className="text-gray-500 hover:text-white"><CloseIcon size={24} /></button>
+                        </div>
+                        <form onSubmit={handleAddTask} className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Title</label>
+                                <input
+                                    type="text"
+                                    required
+                                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-[#A3D861] outline-none transition-all"
+                                    placeholder="Task title"
+                                    value={taskForm.title}
+                                    onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Description</label>
+                                <textarea
+                                    required
+                                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-[#A3D861] outline-none transition-all h-32"
+                                    placeholder="Task instructions..."
+                                    value={taskForm.description}
+                                    onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Assign To (Student)</label>
+                                <select
+                                    required
+                                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-[#A3D861] outline-none transition-all"
+                                    value={taskForm.assignedTo}
+                                    onChange={(e) => setTaskForm({ ...taskForm, assignedTo: e.target.value })}
+                                >
+                                    <option value="">Select Student</option>
+                                    {users.filter(u => u.role !== 'admin').map(u => (
+                                        <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Due Date</label>
+                                <input
+                                    type="date"
+                                    required
+                                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:border-[#A3D861] outline-none transition-all"
+                                    value={taskForm.dueDate}
+                                    onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                className="w-full py-4 bg-[#A3D861] text-black font-bold rounded-xl hover:scale-[1.02] active:scale-95 transition-all shadow-[0_10px_30px_rgba(163,216,97,0.2)] mt-4"
+                            >
+                                Assign Task
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+
     const renderContent = () => {
         if (loading) {
             return (
@@ -307,7 +795,7 @@ export default function AdminPage() {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <StatsCard title="Total Users" value={users.length} icon={Users} color="blue" />
                             <StatsCard title="Total Courses" value={courses.length} icon={BookOpen} color="green" />
-                            <StatsCard title="Active Sessions" value="24" icon={Activity} color="purple" />
+                            <StatsCard title="Business Leads" value={leads.length} icon={Activity} color="purple" />
                         </div>
 
 
@@ -334,21 +822,251 @@ export default function AdminPage() {
                             </div>
 
                             <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl p-6">
-                                <h3 className="text-lg font-bold text-white mb-4">Popular Courses</h3>
+                                <h3 className="text-lg font-bold text-white mb-4">Latest Business Leads</h3>
                                 <div className="space-y-4">
-                                    {courses.slice(0, 3).map(course => (
-                                        <div key={course._id} className="group p-3 bg-white/5 rounded-xl hover:bg-white/10 transition-colors">
-                                            <div className="flex justify-between items-start mb-2">
-                                                <h4 className="text-white font-medium group-hover:text-[#A3D861] transition-colors">{course.title}</h4>
-                                                <span className="bg-[#A3D861]/20 text-[#A3D861] text-xs px-2 py-0.5 rounded font-bold">{course.rating}</span>
+                                    {leads.slice(0, 3).map(lead => (
+                                        <div key={lead.id} className="flex items-center justify-between p-3 bg-white/5 rounded-xl border border-white/5 hover:border-[#0395B2]/30 transition-colors cursor-pointer" onClick={() => setActiveTab('business')}>
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-8 h-8 rounded-full bg-[#0395B2]/20 flex items-center justify-center text-xs font-bold text-[#0395B2]">
+                                                    {lead.company ? lead.company.substring(0, 1).toUpperCase() : lead.organization?.substring(0,1).toUpperCase() || 'L'}
+                                                </div>
+                                                <div>
+                                                    <p className="text-white text-sm font-medium">{lead.company || lead.organization || 'General Inquiry'}</p>
+                                                    <p className="text-gray-500 text-xs">{lead.full_name}</p>
+                                                </div>
                                             </div>
-                                            <div className="flex justify-between items-center text-xs text-gray-400">
-                                                <span>{course.instructor}</span>
-                                                <span>{course.price}</span>
-                                            </div>
+                                            <span className="text-[10px] bg-[#0395B2]/10 text-[#0395B2] px-2 py-0.5 rounded uppercase font-bold">{lead.status}</span>
                                         </div>
                                     ))}
+                                    {leads.length === 0 && <p className="text-center text-gray-500 text-sm py-4 italic">No recent leads.</p>}
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            case 'live-classes':
+                return <LiveClassManager courses={courses} />;
+            case 'tasks':
+                return renderTasks();
+            case 'business':
+                return (
+                    <div className="space-y-10">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <h2 className="text-2xl md:text-3xl font-black text-white">Business Hub</h2>
+                        <div className="flex gap-4 w-full sm:w-auto">
+                            <StatsCard title="Total Leads" value={leads.length} icon={Users} color="blue" />
+                            <StatsCard title="Org Subs" value={businessEnrollments.length} icon={BookOpen} color="green" />
+                        </div>
+                    </div>
+
+                        {/* Enterprise Leads Section */}
+                        <div className="space-y-4">
+                            <h3 className="text-xl font-bold text-[#0395B2] flex items-center gap-2">
+                                <Users size={20} /> Enterprise Inquiries
+                            </h3>
+                            <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-x-auto">
+                                <table className="w-full text-left text-gray-400">
+                                    <thead className="bg-white/5 text-white uppercase text-xs">
+                                        <tr>
+                                            <th className="px-6 py-4">Company</th>
+                                            <th className="px-6 py-4">Contact</th>
+                                            <th className="px-6 py-4">Goal</th>
+                                            <th className="px-6 py-4">Status</th>
+                                            <th className="px-6 py-4">Date</th>
+                                            <th className="px-6 py-4 text-center">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/10">
+                                        {leads.filter(l => l.source !== 'Contact Page').map(lead => (
+                                            <tr key={lead.id} className="hover:bg-white/5 transition-colors">
+                                                <td className="px-6 py-4 font-bold text-white">{lead.company || lead.organization || 'General'} <span className="text-gray-500 font-normal text-xs">({lead.size || 'N/A'})</span></td>
+                                                <td className="px-6 py-4">
+                                                    <div className="font-bold text-white">{lead.full_name || lead.name}</div>
+                                                    <div className="text-xs">{lead.email}</div>
+                                                    {(lead.mobile_number || lead.mobile) && <div className="text-[10px] text-[#0395B2] font-mono mt-0.5">{lead.mobile_number || lead.mobile}</div>}
+                                                </td>
+                                                <td className="px-6 py-4 text-sm max-w-xs truncate">{lead.goal || lead.message}</td>
+                                                <td className="px-6 py-4">
+                                                    <select 
+                                                        value={lead.status} 
+                                                        onChange={(e) => updateLeadStatus(lead.id, e.target.value)}
+                                                        className={`bg-black/40 border border-white/10 rounded px-2 py-1 text-[10px] font-bold uppercase tracking-widest outline-none focus:border-[#0395B2] ${
+                                                            lead.status === 'New' ? 'text-[#0395B2]' : 
+                                                            lead.status === 'Contacted' ? 'text-yellow-500' : 'text-[#A3D861]'
+                                                        }`}
+                                                    >
+                                                        <option value="New">New</option>
+                                                        <option value="Contacted">Contacted</option>
+                                                        <option value="Closed">Closed</option>
+                                                        <option value="Rejected">Rejected</option>
+                                                    </select>
+                                                </td>
+                                                <td className="px-6 py-4 text-xs">{new Date(lead.created_at).toLocaleDateString()}</td>
+                                                <td className="px-6 py-4">
+                                                    <div className="flex items-center justify-center gap-2">
+                                                        <button
+                                                            onClick={() => openEditLead(lead)}
+                                                            title="Edit Lead"
+                                                            className="p-2 rounded-lg bg-[#0395B2]/10 text-[#0395B2] hover:bg-[#0395B2]/30 transition-all"
+                                                        >
+                                                            <Pencil size={14} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => deleteLead(lead.id)}
+                                                            title="Delete Lead"
+                                                            className="p-2 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/30 transition-all"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {leads.filter(l => l.source !== 'Contact Page').length === 0 && (
+                                            <tr><td colSpan="6" className="px-6 py-10 text-center text-gray-500 italic">No enterprise leads yet.</td></tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* General Inquiries Section */}
+                        <div className="space-y-4">
+                            <h3 className="text-xl font-bold text-yellow-500 flex items-center gap-2">
+                                <MessageSquare size={20} /> General Inquiries (Contact Us)
+                            </h3>
+                            <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-x-auto">
+                                <table className="w-full text-left text-gray-400">
+                                    <thead className="bg-white/5 text-white uppercase text-xs">
+                                        <tr>
+                                            <th className="px-6 py-4">Organization</th>
+                                            <th className="px-6 py-4">Contact</th>
+                                            <th className="px-6 py-4">Message</th>
+                                            <th className="px-6 py-4">Status</th>
+                                            <th className="px-6 py-4">Date</th>
+                                            <th className="px-6 py-4 text-center">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/10">
+                                        {leads.filter(l => l.source === 'Contact Page').map(lead => (
+                                            <tr key={lead.id} className="hover:bg-white/5 transition-colors">
+                                                <td className="px-6 py-4 font-bold text-white">{lead.company || lead.organization || 'General Inquiry'}</td>
+                                                <td className="px-6 py-4">
+                                                    <div className="font-bold text-white">{lead.full_name || lead.name}</div>
+                                                    <div className="text-xs">{lead.email}</div>
+                                                </td>
+                                                <td className="px-6 py-4 text-sm max-w-xs">{lead.message}</td>
+                                                <td className="px-6 py-4">
+                                                    <select 
+                                                        value={lead.status} 
+                                                        onChange={(e) => updateLeadStatus(lead.id, e.target.value)}
+                                                        className={`bg-black/40 border border-white/10 rounded px-2 py-1 text-[10px] font-bold uppercase tracking-widest outline-none focus:border-yellow-500 ${
+                                                            lead.status === 'New' ? 'text-yellow-500' : 
+                                                            lead.status === 'Contacted' ? 'text-blue-400' : 'text-[#A3D861]'
+                                                        }`}
+                                                    >
+                                                        <option value="New">New</option>
+                                                        <option value="Contacted">Contacted</option>
+                                                        <option value="Closed">Closed</option>
+                                                        <option value="Rejected">Rejected</option>
+                                                    </select>
+                                                </td>
+                                                <td className="px-6 py-4 text-xs">{new Date(lead.created_at).toLocaleDateString()}</td>
+                                                <td className="px-6 py-4">
+                                                    <div className="flex items-center justify-center gap-2">
+                                                        <button
+                                                            onClick={() => openEditLead(lead)}
+                                                            title="Edit Inquiry"
+                                                            className="p-2 rounded-lg bg-yellow-500/10 text-yellow-500 hover:bg-yellow-500/30 transition-all"
+                                                        >
+                                                            <Pencil size={14} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => deleteLead(lead.id)}
+                                                            title="Delete Inquiry"
+                                                            className="p-2 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/30 transition-all"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {leads.filter(l => l.source === 'Contact Page').length === 0 && (
+                                            <tr><td colSpan="6" className="px-6 py-10 text-center text-gray-500 italic">No general inquiries yet.</td></tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* Team Subscriptions Section */}
+                        <div className="space-y-4">
+                            <h3 className="text-xl font-bold text-[#A3D861] flex items-center gap-2">
+                                <BookOpen size={20} /> Team Subscriptions
+                            </h3>
+                            <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-x-auto">
+                                <table className="w-full text-left text-gray-400">
+                                    <thead className="bg-white/5 text-white uppercase text-xs">
+                                        <tr>
+                                            <th className="px-6 py-4">Organization Admin</th>
+                                            <th className="px-6 py-4">Seats</th>
+                                            <th className="px-6 py-4">Amount</th>
+                                            <th className="px-6 py-4">Enrolled At</th>
+                                            <th className="px-6 py-4 text-center">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/10">
+                                        {businessEnrollments.map((sub, idx) => (
+                                            <tr key={idx} className="hover:bg-white/5 transition-colors">
+                                                <td className="px-6 py-4">
+                                                    <div className="font-bold text-white uppercase tracking-tighter text-[10px] text-[#A3D861] mb-1">Subscriber</div>
+                                                    {sub.contactDetails ? (
+                                                        <>
+                                                            <div className="font-bold text-white">{sub.contactDetails.name}</div>
+                                                            <div className="text-xs text-gray-400">{sub.contactDetails.email}</div>
+                                                            <div className="text-xs text-gray-500 mt-0.5">{sub.contactDetails.phone}</div>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <div className="font-bold text-white">{sub.userName}</div>
+                                                            <div className="text-xs">{sub.userEmail}</div>
+                                                        </>
+                                                    )}
+                                                </td>
+                                                <td className="px-6 py-4">
+                                                    <div className="bg-white/5 inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/10">
+                                                        <span className="font-mono text-[#A3D861] font-black">{sub.seatCount || 'N/A'}</span>
+                                                        <span className="text-[10px] uppercase font-bold text-gray-500">Seats</span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-6 py-4 font-bold text-white text-lg">₹{sub.amountPaid?.toLocaleString()}</td>
+                                                <td className="px-6 py-4 text-xs font-mono text-gray-500">{new Date(sub.enrolledAt).toLocaleDateString()}</td>
+                                                <td className="px-6 py-4">
+                                                    <div className="flex items-center justify-center gap-2">
+                                                        <button
+                                                            onClick={() => openEditTeamSub(sub, idx)}
+                                                            title="Edit Subscription"
+                                                            className="p-2 rounded-lg bg-[#A3D861]/10 text-[#A3D861] hover:bg-[#A3D861]/30 transition-all"
+                                                        >
+                                                            <Pencil size={14} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => deleteTeamSub(sub.userId, idx)}
+                                                            title="Remove Subscription"
+                                                            className="p-2 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/30 transition-all"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {businessEnrollments.length === 0 && (
+                                            <tr><td colSpan="5" className="px-6 py-10 text-center text-gray-500 italic">No organizational subscriptions yet.</td></tr>
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
@@ -358,7 +1076,7 @@ export default function AdminPage() {
             case 'instructors':
                 return (
                     <div className="space-y-6">
-                        <div className="flex justify-between items-center">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <h2 className="text-2xl font-bold text-white">Instructor Management</h2>
                             <button
                                 onClick={() => {
@@ -366,7 +1084,7 @@ export default function AdminPage() {
                                     setInstructorForm({ name: '', email: '', bio: '', expertise: '', image: '' });
                                     setIsAddInstructorModalOpen(true);
                                 }}
-                                className="flex items-center gap-2 bg-[#A3D861] text-black px-4 py-2 rounded-xl font-bold hover:bg-[#A3D861]/90 transition-colors"
+                                className="flex items-center gap-2 bg-[#A3D861] text-black px-4 py-2 rounded-xl font-bold hover:bg-[#A3D861]/90 transition-colors w-full sm:w-auto justify-center"
                             >
                                 <Plus size={18} /> Add Instructor
                             </button>
@@ -415,7 +1133,7 @@ export default function AdminPage() {
                 return (
                     <div className="space-y-6">
                         <h2 className="text-2xl font-bold text-white">Student Activity</h2>
-                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-hidden">
+                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-x-auto">
                             <table className="w-full text-left text-gray-400">
                                 <thead className="bg-white/5 text-white uppercase text-xs">
                                     <tr>
@@ -476,13 +1194,19 @@ export default function AdminPage() {
 
                 return (
                     <div className="space-y-6">
-                        <div className="flex justify-between items-center">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <h2 className="text-2xl font-bold text-white">Financial Reports</h2>
-                            <div className="flex gap-3">
-                                <button onClick={() => alert('Exporting CSV...')} className="flex items-center gap-2 bg-[#0a0f1a] border border-white/10 text-white px-4 py-2 rounded-lg hover:bg-white/5 transition-colors">
+                            <div className="flex gap-3 w-full sm:w-auto">
+                                <button 
+                                    onClick={() => exportCSV(transactions, `transactions_report_${new Date().toISOString().split('T')[0]}.csv`)} 
+                                    className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#0a0f1a] border border-white/10 text-white px-4 py-2 rounded-lg hover:bg-white/5 transition-colors"
+                                >
                                     <FileText size={16} /> Export CSV
                                 </button>
-                                <button onClick={() => alert('Exporting PDF...')} className="flex items-center gap-2 bg-[#A3D861] text-black px-4 py-2 rounded-lg hover:bg-[#A3D861]/90 font-bold transition-colors">
+                                <button 
+                                    onClick={() => exportPDF(transactions, `transactions_report_${new Date().toISOString().split('T')[0]}.pdf`, 'Financial Transactions Report')} 
+                                    className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#A3D861] text-black px-4 py-2 rounded-lg hover:bg-[#A3D861]/90 font-bold transition-colors"
+                                >
                                     <Download size={16} /> Export PDF
                                 </button>
                             </div>
@@ -505,7 +1229,7 @@ export default function AdminPage() {
                         </div>
 
                         {/* Transactions Table */}
-                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-hidden">
+                        <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-x-auto">
                             <div className="p-6 border-b border-white/10">
                                 <h3 className="text-lg font-bold text-white">Recent Transactions</h3>
                             </div>
@@ -556,7 +1280,7 @@ export default function AdminPage() {
 
                 const sections = [];
                 const usedCourseIds = new Set();
-                const publishedCourses = courses; // Using all courses (drafts + published) for admin
+                const publishedCourses = courses.filter(c => !c.planType || c.planType === 'Individual' || c.planType === 'Both'); 
 
                 // 1. Map Categories
                 COURSE_CATEGORIES.forEach(category => {
@@ -654,6 +1378,85 @@ export default function AdminPage() {
                                 </div>
                             </div>
                         ))}
+                    </div>
+                );
+            case 'team-courses':
+                const teamCoursesSorted = courses.filter(c => c.planType === 'Team' || c.planType === 'Both');
+                
+                return (
+                    <div className="space-y-8">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <h2 className="text-2xl font-bold text-white">Team Plan Course Management</h2>
+                            <button
+                                onClick={() => {
+                                    setCourseToEdit(null);
+                                    setIsAddCourseModalOpen(true);
+                                }}
+                                className="flex items-center gap-2 bg-[#A3D861] text-black px-4 py-2 rounded-xl font-bold hover:bg-[#A3D861]/90 transition-all shadow-[0_0_20px_rgba(163,216,97,0.3)] w-full sm:w-auto justify-center"
+                            >
+                                <Plus size={18} /> Add Team Course
+                            </button>
+                        </div>
+
+                        {teamCoursesSorted.length === 0 ? (
+                            <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl p-12 text-center">
+                                <BookOpen size={48} className="mx-auto text-gray-600 mb-4" />
+                                <h3 className="text-xl font-bold text-white mb-2">No Team Courses Found</h3>
+                                <p className="text-gray-400 max-w-sm mx-auto">
+                                    You haven't added any courses to the Team Plan yet. Courses added here will be available for organizational subscriptions.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {teamCoursesSorted.map(course => (
+                                    <div key={course._id} className="bg-[#0a0f1a] border border-white/10 rounded-2xl overflow-hidden hover:border-[#A3D861]/50 transition-colors group relative flex flex-col">
+                                        <div className="absolute top-4 right-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <button
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleEditClick(course);
+                                                }}
+                                                className="p-2 bg-[#0a0f1a] border border-white/10 rounded-lg text-gray-400 hover:text-white hover:border-[#A3D861] transition-all shadow-lg"
+                                                title="Edit Course"
+                                            >
+                                                <Pencil size={16} />
+                                            </button>
+                                        </div>
+                                        {course.thumbnail && (
+                                            <div className="h-40 overflow-hidden">
+                                                <img src={course.thumbnail} alt={course.title} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                                            </div>
+                                        )}
+                                        <div className="p-6 flex-1 flex flex-col">
+                                            <div className="flex justify-between items-start mb-4">
+                                                <div className="bg-[#A3D861]/10 text-[#A3D861] px-2 py-1 rounded text-[10px] font-black uppercase tracking-widest">
+                                                    Team Solution
+                                                </div>
+                                                <div className="flex gap-2">
+                                                    <span className={`px-2 py-1 rounded text-[10px] font-black uppercase tracking-widest ${course.status === 'Published' ? 'bg-green-500/10 text-green-400' : 'bg-yellow-500/10 text-yellow-500'}`}>
+                                                        {course.status || 'Draft'}
+                                                    </span>
+                                                    <div className="text-white font-black">₹{course.price}</div>
+                                                </div>
+                                            </div>
+                                            <h3 className="text-white font-bold text-lg mb-2 line-clamp-2 group-hover:text-[#A3D861] transition-colors leading-tight">
+                                                {course.title}
+                                            </h3>
+                                            <p className="text-gray-400 text-sm line-clamp-2 mb-4 flex-1">
+                                                {course.subtitle}
+                                            </p>
+                                            <div className="border-t border-white/10 pt-4 flex justify-between items-center text-[10px] text-gray-500 font-bold uppercase tracking-widest">
+                                                <span>{course.students?.toLocaleString() || 0} Learners</span>
+                                                <div className="flex items-center gap-1">
+                                                    <Star size={10} className="text-yellow-500 fill-yellow-500" />
+                                                    <span>{course.rating || 4.5}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 );
             case 'settings':
@@ -755,7 +1558,20 @@ export default function AdminPage() {
                                                 <p className="text-gray-400 text-xs">Performance and enrollment stats</p>
                                             </div>
                                         </div>
-                                        <button className="px-3 py-1.5 bg-green-500/10 text-green-400 border border-green-500/50 rounded-lg text-sm hover:bg-green-500/20 transition-colors">
+                                        <button 
+                                            onClick={() => {
+                                                const reportData = courses.map(c => ({
+                                                    Title: c.title,
+                                                    Category: c.category || 'N/A',
+                                                    Status: c.status || 'Draft',
+                                                    Price: c.price,
+                                                    Students: c.students || 0,
+                                                    Rating: c.rating || 0
+                                                }));
+                                                exportCSV(reportData, `course_enrollment_report_${new Date().toISOString().split('T')[0]}.csv`);
+                                            }}
+                                            className="px-3 py-1.5 bg-green-500/10 text-green-400 border border-green-500/50 rounded-lg text-sm hover:bg-green-500/20 transition-colors"
+                                        >
                                             Download
                                         </button>
                                     </div>
@@ -770,7 +1586,24 @@ export default function AdminPage() {
                                                 <p className="text-gray-400 text-xs">Monthly financial breakdown</p>
                                             </div>
                                         </div>
-                                        <button className="px-3 py-1.5 bg-red-500/10 text-red-400 border border-red-500/50 rounded-lg text-sm hover:bg-red-500/20 transition-colors">
+                                        <button 
+                                            onClick={() => {
+                                                // Summarize revenue by course
+                                                const revenueByCourse = {};
+                                                users.forEach(u => {
+                                                    u.enrolledCourses?.forEach(e => {
+                                                        const courseName = e.course?.title || 'Unknown';
+                                                        revenueByCourse[courseName] = (revenueByCourse[courseName] || 0) + (e.amountPaid || 0);
+                                                    });
+                                                });
+                                                const reportData = Object.keys(revenueByCourse).map(name => ({
+                                                    Course: name,
+                                                    TotalRevenue: revenueByCourse[name]
+                                                }));
+                                                exportCSV(reportData, `revenue_summary_report_${new Date().toISOString().split('T')[0]}.csv`);
+                                            }}
+                                            className="px-3 py-1.5 bg-red-500/10 text-red-400 border border-red-500/50 rounded-lg text-sm hover:bg-red-500/20 transition-colors"
+                                        >
                                             Download
                                         </button>
                                     </div>
@@ -989,6 +1822,224 @@ export default function AdminPage() {
                                     </button>
                                 </div>
                             </form>
+                        </div>
+                    </div>
+                )}
+
+                {/* Edit Lead Modal */}
+                {isEditLeadModalOpen && leadToEdit && (
+                    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                        <div className="bg-[#0a0f1a] border border-white/10 rounded-3xl p-8 w-full max-w-2xl shadow-2xl">
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-2xl font-black text-white">Edit Lead</h2>
+                                    <p className="text-gray-400 text-sm mt-1">Update enterprise inquiry details</p>
+                                </div>
+                                <button
+                                    onClick={() => { setIsEditLeadModalOpen(false); setLeadToEdit(null); }}
+                                    className="p-2 rounded-xl bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 transition-all"
+                                >
+                                    <CloseIcon size={20} />
+                                </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Full Name</label>
+                                    <input
+                                        type="text"
+                                        value={editLeadForm.full_name}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, full_name: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Email</label>
+                                    <input
+                                        type="email"
+                                        value={editLeadForm.email}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, email: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Company</label>
+                                    <input
+                                        type="text"
+                                        value={editLeadForm.company}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, company: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Mobile Number</label>
+                                    <input
+                                        type="tel"
+                                        value={editLeadForm.mobile_number}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, mobile_number: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Company Size</label>
+                                    <select
+                                        value={editLeadForm.size}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, size: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors appearance-none"
+                                    >
+                                        <option value="">Select size</option>
+                                        <option value="50-200">50–200 employees</option>
+                                        <option value="200-1000">200–1000 employees</option>
+                                        <option value="1000-5000">1000–5000 employees</option>
+                                        <option value="5000+">5000+ employees</option>
+                                    </select>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Status</label>
+                                    <select
+                                        value={editLeadForm.status}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, status: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors appearance-none"
+                                    >
+                                        <option value="New">New</option>
+                                        <option value="Contacted">Contacted</option>
+                                        <option value="Closed">Closed</option>
+                                        <option value="Rejected">Rejected</option>
+                                    </select>
+                                </div>
+                                <div className="sm:col-span-2 space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Primary Goal</label>
+                                    <input
+                                        type="text"
+                                        value={editLeadForm.goal}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, goal: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors"
+                                    />
+                                </div>
+                                <div className="sm:col-span-2 space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Message / Requirements</label>
+                                    <textarea
+                                        rows={3}
+                                        value={editLeadForm.message}
+                                        onChange={(e) => setEditLeadForm({ ...editLeadForm, message: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#0395B2] transition-colors resize-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex gap-3 mt-6 justify-end">
+                                <button
+                                    onClick={() => { setIsEditLeadModalOpen(false); setLeadToEdit(null); }}
+                                    className="px-6 py-3 rounded-xl font-bold bg-white/5 text-gray-300 hover:bg-white/10 transition-all border border-white/10"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={saveEditLead}
+                                    className="px-6 py-3 rounded-xl font-bold bg-[#0395B2] text-white hover:bg-[#0395B2]/90 transition-all flex items-center gap-2 shadow-[0_8px_24px_rgba(3,149,178,0.3)]"
+                                >
+                                    <Save size={16} /> Save Changes
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Edit Team Subscription Modal */}
+                {isEditTeamSubModalOpen && teamSubToEdit && (
+                    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                        <div className="bg-[#0a0f1a] border border-white/10 rounded-3xl p-8 w-full max-w-lg shadow-2xl">
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-2xl font-black text-white">Edit Team Subscription</h2>
+                                    <p className="text-gray-400 text-sm mt-1">Update subscriber details and plan info</p>
+                                </div>
+                                <button
+                                    onClick={() => { setIsEditTeamSubModalOpen(false); setTeamSubToEdit(null); }}
+                                    className="p-2 rounded-xl bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 transition-all"
+                                >
+                                    <CloseIcon size={20} />
+                                </button>
+                            </div>
+
+                            <div className="space-y-4">
+                                <div className="pb-3 mb-1 border-b border-white/5">
+                                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#A3D861]">Contact Information</p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Contact Name</label>
+                                        <input
+                                            type="text"
+                                            value={editTeamSubForm.name}
+                                            onChange={(e) => setEditTeamSubForm({ ...editTeamSubForm, name: e.target.value })}
+                                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#A3D861] transition-colors"
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Email</label>
+                                        <input
+                                            type="email"
+                                            value={editTeamSubForm.email}
+                                            onChange={(e) => setEditTeamSubForm({ ...editTeamSubForm, email: e.target.value })}
+                                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#A3D861] transition-colors"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Phone Number</label>
+                                    <input
+                                        type="tel"
+                                        value={editTeamSubForm.phone}
+                                        onChange={(e) => setEditTeamSubForm({ ...editTeamSubForm, phone: e.target.value })}
+                                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#A3D861] transition-colors"
+                                    />
+                                </div>
+
+                                <div className="pb-3 mb-1 border-b border-white/5 pt-2">
+                                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#A3D861]">Plan Details</p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Seat Count</label>
+                                        <input
+                                            type="number"
+                                            min="1"
+                                            value={editTeamSubForm.seatCount}
+                                            onChange={(e) => setEditTeamSubForm({ ...editTeamSubForm, seatCount: e.target.value })}
+                                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#A3D861] transition-colors"
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Amount Paid (₹)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            value={editTeamSubForm.amountPaid}
+                                            onChange={(e) => setEditTeamSubForm({ ...editTeamSubForm, amountPaid: e.target.value })}
+                                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#A3D861] transition-colors"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="flex gap-3 mt-8 justify-end">
+                                <button
+                                    onClick={() => { setIsEditTeamSubModalOpen(false); setTeamSubToEdit(null); }}
+                                    className="px-6 py-3 rounded-xl font-bold bg-white/5 text-gray-300 hover:bg-white/10 transition-all border border-white/10"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={saveEditTeamSub}
+                                    className="px-6 py-3 rounded-xl font-bold bg-[#A3D861] text-black hover:bg-[#A3D861]/90 transition-all flex items-center gap-2 shadow-[0_8px_24px_rgba(163,216,97,0.25)]"
+                                >
+                                    <Save size={16} /> Save Changes
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}

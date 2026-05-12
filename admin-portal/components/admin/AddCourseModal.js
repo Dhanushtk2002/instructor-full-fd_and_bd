@@ -25,6 +25,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
         status: 'Draft',
         validity: '365', // Default 1 year
         category: 'Other',
+        planType: 'Individual',
         newCategoryInput: '',
     };
     const [formData, setFormData] = useState(initialFormState);
@@ -64,6 +65,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
                     status: courseToEdit.status || 'Draft',
                     validity: courseToEdit.validity || '365',
                     category: courseToEdit.category || 'Other',
+                    planType: courseToEdit.planType || 'Individual',
                     newCategoryInput: '',
                     curriculumJson: courseToEdit.curriculum ? JSON.stringify(courseToEdit.curriculum, null, 2) : '[]'
                 });
@@ -205,7 +207,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onClose}></div>
-            <div className="relative bg-[#0a0f1a] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="relative bg-[#0a0f1a] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl m-2 sm:m-4">
                 <div className="sticky top-0 bg-[#0a0f1a] border-b border-white/10 p-6 flex justify-between items-center z-10">
                     <h2 className="text-xl font-bold text-white">
                         {courseToEdit ? 'Edit Course' : 'Add New Course'}
@@ -334,7 +336,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-400 mb-1">Status</label>
                                 <select
@@ -349,6 +351,22 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
                                 </select>
                             </div>
                             <div>
+                                <label className="block text-sm font-medium text-gray-400 mb-1">Plan Type</label>
+                                <select
+                                    name="planType"
+                                    value={formData.planType}
+                                    onChange={handleChange}
+                                    className="w-full bg-[#050a14] border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-[#A3D861]"
+                                >
+                                    <option value="Individual">Individual Plan</option>
+                                    <option value="Team">Team Plan</option>
+                                    <option value="Both">Both Plans</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4">
+                            <div>
                                 <label className="block text-sm font-medium text-gray-400 mb-1">Validity (Days)</label>
                                 <input
                                     type="number"
@@ -361,7 +379,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-400 mb-1">Price</label>
                                 <div className="relative">
@@ -393,7 +411,7 @@ const AddCourseModal = ({ isOpen, onClose, onCourseAdded, courseToEdit, courses 
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-400 mb-1">Level</label>
                                 <select

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Save, User, Mail, Phone, Lock, Eye, EyeOff, Plus, Video } from 'lucide-react';
 import { API_URL } from '../../lib/apiConfig';
+import { supabase } from '../../lib/supabase';
 
 const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
     const [formData, setFormData] = useState({
@@ -19,25 +20,23 @@ const EditUserModal = ({ isOpen, onClose, userToEdit, onUserUpdated }) => {
     const [selectedCourseId, setSelectedCourseId] = useState('');
 
     const handleFileUpload = async (file) => {
-        const formData = new FormData();
-        formData.append('file', file);
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
-            if (response.ok) {
-                const data = await response.json();
-                return data.url;
-            } else {
-                console.error('Upload failed');
-            }
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data, error } = await supabase.storage
+                .from('course-videos')
+                .upload(fileName, file);
+
+            if (error) throw error;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('course-videos')
+                .getPublicUrl(fileName);
+
+            return publicUrl;
         } catch (error) {
-            console.error('Error uploading file:', error);
+            console.error('Supabase upload error:', error);
+            return null;
         }
-        return null;
     };
 
     useEffect(() => {

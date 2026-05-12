@@ -11,15 +11,32 @@ const jwt = require('jsonwebtoken');
 const { protect, admin } = require('./middleware/auth');
 const { uploadFile, uploadVideo } = require('./utils/supabaseStorage');
 const { createClient } = require('@supabase/supabase-js');
+const Lead = require('./models/Lead');
 
 // Supabase Initialization
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
-const supabase = createClient(supabaseUrl, supabaseKey);
+
+let supabase = null;
+if (supabaseUrl && supabaseKey) {
+    try {
+        supabase = createClient(supabaseUrl, supabaseKey);
+        console.log('✅ Supabase client initialized successfully.');
+    } catch (err) {
+        console.error('❌ Failed to initialize Supabase client:', err.message);
+    }
+} else {
+    console.warn('⚠️ SUPABASE_URL or SUPABASE_KEY missing. Supabase integration will be disabled.');
+}
 
 // Helper to populate course details for enrolled courses
 const populateEnrolledCourses = async (enrolledCourses) => {
     if (!enrolledCourses || !Array.isArray(enrolledCourses) || enrolledCourses.length === 0) return [];
+    
+    if (!supabase) {
+        console.error('❌ Population failed: Supabase client not initialized.');
+        return enrolledCourses;
+    }
 
     try {
         // Extract unique course IDs
@@ -45,6 +62,8 @@ const populateEnrolledCourses = async (enrolledCourses) => {
                 _id: c.id, 
                 originalPrice: c.original_price || c.price,
                 livePrice: c.live_price || c.price,
+                videoLink: c.video_link,
+                planType: c.plan_type || 'Individual',
                 whatYouWillLearn: c.what_you_will_learn || [],
                 lastUpdated: c.last_updated
             };
@@ -64,7 +83,7 @@ const populateEnrolledCourses = async (enrolledCourses) => {
 const FAST2SMS_API_KEY = process.env.FAST2SMS_API_KEY || "";
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 
 // Middleware
 app.use(cors());
@@ -130,6 +149,8 @@ app.get('/', (req, res) => {
                     <div class="endpoint"><span class="method post">POST</span><span class="path">/api/login</span></div>
                     <div class="endpoint"><span class="method post">POST</span><span class="path">/api/forgot-password</span></div>
                     <div class="endpoint"><span class="method post">POST</span><span class="path">/api/send-phone-otp</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/contact</span></div>
+                    <div class="endpoint"><span class="method post">POST</span><span class="path">/api/leads</span></div>
                 </div>
                 <div class="card">
                     <h2>📚 Course Routes</h2>
@@ -196,6 +217,9 @@ app.use('/api/live-classes', liveClassRoutes);
 const certificateRoutes = require('./routes/certificates');
 app.use('/api/certificates', certificateRoutes);
 
+const taskRoutes = require('./routes/tasks');
+app.use('/api/tasks', taskRoutes);
+
 // Static for uploads
 app.use('/uploads', express.static('uploads'));
 
@@ -237,7 +261,7 @@ const videoUpload = multer({
 });
 
 // Upload Endpoint
-app.post('/api/upload', protect, admin, memoryUpload.single('file'), async (req, res) => {
+app.post('/api/upload', protect, memoryUpload.single('file'), async (req, res) => {
     if (!req.file) {
         return res.status(400).json({ message: 'No file uploaded' });
     }
@@ -332,10 +356,11 @@ app.get('/api/s3/view-url', async (req, res) => {
         res.status(500).json({ message: 'Failed to generate view URL' });
     }
 });
-// Get All Courses
+// Get All Courses (Unified Supabase + MongoDB)
 app.get('/api/courses', async (req, res) => {
     try {
-        const { data: courses, error } = await supabase
+        // 1. Fetch from Supabase
+        const { data: supabaseCourses, error: supabaseError } = await supabase
             .from('courses')
             .select(`
                 *,
@@ -343,24 +368,28 @@ app.get('/api/courses', async (req, res) => {
             `)
             .order('last_updated', { ascending: false });
 
-        if (error) throw error;
+        if (supabaseError) throw supabaseError;
 
-        // Map to frontend format
-        const formattedCourses = courses.map(course => ({
-            ...course,
-            _id: course.id,
-            instructorId: course.instructors, // Map the joined internal object
-            instructor: course.instructor_name_cache,
-            instructorImage: course.instructor_image_cache,
-            originalPrice: course.original_price || course.price,
-            livePrice: course.live_price || course.price,
-            whatYouWillLearn: course.what_you_will_learn || [],
-            curriculum: course.curriculum || [],
-            lastUpdated: course.last_updated
+        // 2. Fetch from MongoDB
+        const mongoCourses = await Course.find().lean();
+
+        // Map Supabase courses
+        const formattedSupabase = supabaseCourses.map(mapCourseToFrontend);
+
+        // Map MongoDB courses
+        const formattedMongo = mongoCourses.map(c => ({
+            ...c,
+            _id: c._id.toString(), // Ensure string ID
+            id: c._id.toString(),
+            title: c.title,
+            instructor: c.instructor,
+            isMongo: true // Flag for identification if needed
         }));
 
-        res.json(formattedCourses);
+        // Combine
+        res.json([...formattedSupabase, ...formattedMongo]);
     } catch (err) {
+        console.error('Error fetching unified courses:', err);
         res.status(500).json({ message: err.message });
     }
 });
@@ -380,18 +409,7 @@ app.get('/api/courses/:id', async (req, res) => {
         if (error || !course) return res.status(404).json({ message: 'Course not found' });
 
         // Map to frontend format
-        const formattedCourse = {
-            ...course,
-            _id: course.id,
-            instructorId: course.instructors,
-            instructor: course.instructor_name_cache,
-            instructorImage: course.instructor_image_cache,
-            originalPrice: course.original_price || course.price,
-            livePrice: course.live_price || course.price,
-            whatYouWillLearn: course.what_you_will_learn || [],
-            curriculum: course.curriculum || [],
-            lastUpdated: course.last_updated
-        };
+        const formattedCourse = mapCourseToFrontend(course);
 
         res.json(formattedCourse);
     } catch (err) {
@@ -441,10 +459,29 @@ const sanitizeCourseData = (data) => {
     return sanitized;
 };
 
+// Helper to map DB course to Frontend course
+const mapCourseToFrontend = (course) => {
+    if (!course) return null;
+    return {
+        ...course,
+        _id: course.id,
+        instructorId: course.instructors || course.instructor_id,
+        instructor: course.instructor_name_cache,
+        instructorImage: course.instructor_image_cache,
+        originalPrice: course.original_price || course.price,
+        livePrice: course.live_price || course.price,
+        videoLink: course.video_link,
+        planType: course.plan_type || 'Individual',
+        whatYouWillLearn: course.what_you_will_learn || [],
+        curriculum: course.curriculum || [],
+        lastUpdated: course.last_updated
+    };
+};
+
 // Create New Course (Admin)
 app.post('/api/courses', protect, admin, async (req, res) => {
     const sanitizedBody = sanitizeCourseData(req.body);
-    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category, thumbnail, whatYouWillLearn } = sanitizedBody;
+    const { title, subtitle, price, livePrice, originalPrice, level, rating, students, instructor, instructorId, instructorImage, description, language, duration, videoLink, curriculum, status, validity, category, thumbnail, whatYouWillLearn, planType } = sanitizedBody;
 
     if (!title || !price) {
         return res.status(400).json({ message: 'Title and Price are required.' });
@@ -495,6 +532,7 @@ app.post('/api/courses', protect, admin, async (req, res) => {
                 status: status || 'Draft',
                 validity: Number(validity) || 365,
                 category: category || 'Other',
+                plan_type: planType || 'Individual',
                 what_you_will_learn: whatYouWillLearn || [],
                 thumbnail
             }])
@@ -502,7 +540,7 @@ app.post('/api/courses', protect, admin, async (req, res) => {
             .single();
 
         if (error) throw error;
-        res.status(201).json(newCourse);
+        res.status(201).json(mapCourseToFrontend(newCourse));
     } catch (err) {
         res.status(400).json({ message: err.message });
     }
@@ -559,6 +597,7 @@ app.put('/api/courses/:id', protect, admin, async (req, res) => {
             status: sanitizedBody.status,
             validity: sanitizedBody.validity,
             category: sanitizedBody.category,
+            plan_type: sanitizedBody.planType || 'Individual',
             what_you_will_learn: sanitizedBody.whatYouWillLearn,
             thumbnail: sanitizedBody.thumbnail,
             last_updated: new Date().toISOString()
@@ -597,18 +636,8 @@ app.put('/api/courses/:id', protect, admin, async (req, res) => {
             return res.status(404).json({ message: 'Course record not found in database.' });
         }
 
-        // Format for frontend
-        const formatted = {
-            ...updatedCourse,
-            _id: updatedCourse.id,
-            instructorId: updatedCourse.instructor_id,
-            videoLink: updatedCourse.video_link,
-            originalPrice: updatedCourse.original_price,
-            livePrice: updatedCourse.live_price
-        };
-
         console.log(`[ADMIN] Successfully updated: ${updatedCourse.title}`);
-        res.json(formatted);
+        res.json(mapCourseToFrontend(updatedCourse));
     } catch (err) {
         console.error('[ADMIN] Update Crash:', err);
         res.status(500).json({ message: err.message });
@@ -854,38 +883,6 @@ app.post('/api/register', async (req, res) => {
     }
 });
 
-app.get('/api/courses/:id', async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { data: course, error } = await supabase
-            .from('courses')
-            .select('*')
-            .eq('id', id)
-            .single();
-
-        if (error || !course) {
-            return res.status(404).json({ message: 'Course not found' });
-        }
-
-        // Map snake_case to camelCase for frontend
-        const formattedCourse = {
-            ...course,
-            _id: course.id,
-            livePrice: course.live_price,
-            originalPrice: course.original_price,
-            instructorId: course.instructor_id,
-            instructor: course.instructor_name_cache,
-            instructorImage: course.instructor_image_cache,
-            videoLink: course.video_link,
-            whatYouWillLearn: course.what_you_will_learn,
-            lastUpdated: course.last_updated
-        };
-
-        res.json(formattedCourse);
-    } catch (err) {
-        res.status(500).json({ message: err.message });
-    }
-});
 
 
 
@@ -1071,12 +1068,313 @@ app.post('/api/login', async (req, res) => {
     }
 });
 
-// Enroll in Course (Simulate Payment)
-app.post('/api/enroll', protect, async (req, res) => {
-    const { userId, courseId } = req.body;
+// Contact Us / General Inquiry
+app.post('/api/contact', async (req, res) => {
+    const { name, email, message, organization } = req.body;
 
-    if (!userId || !courseId) {
-        return res.status(400).json({ message: 'User ID and Course ID are required.' });
+    if (!name || !email || !message) {
+        return res.status(400).json({ message: 'Name, Email, and Message are required.' });
+    }
+
+    try {
+        // 1. Save to MongoDB for Admin Portal persistence
+        try {
+            const newLead = new Lead({
+                name,
+                email,
+                message,
+                company: organization || 'General Inquiry',
+                source: 'Contact Page',
+                size: 'N/A', // Default for contact page
+                goal: 'General Support'
+            });
+            await newLead.save();
+        } catch (mongoErr) {
+            console.error('MongoDB Save Error (Contact):', mongoErr);
+            // We continue to Supabase even if MongoDB fails
+        }
+
+        // 2. Mirror to Supabase leads table
+        if (supabase) {
+            const { error: supaErr } = await supabase
+                .from('leads')
+                .insert([{
+                    full_name: name,
+                    email: email,
+                    message: message,
+                    company: organization || 'General Inquiry', // Use company instead of organization for Supabase consistency
+                    status: 'New',
+                    source: 'Contact Page',
+                    created_at: new Date().toISOString()
+                }]);
+
+            if (supaErr) {
+                console.error('Supabase Mirror Error (Contact):', supaErr);
+            }
+        } else {
+            console.warn('⚠️ Skipping Supabase mirror for contact: Client not initialized.');
+        }
+
+        res.status(201).json({ message: 'Thank you for contacting us! We will get back to you soon.' });
+    } catch (err) {
+        console.error('Contact Submission Error:', err);
+        res.status(500).json({ message: 'Failed to send message. Please try again later.' });
+    }
+});
+
+// Enterprise Leads / Proposals
+app.post('/api/leads', async (req, res) => {
+    // Support both `email` and `workEmail` for backwards compatibility
+    const name = req.body.name;
+    const email = req.body.email || req.body.workEmail;
+    const company = req.body.company;
+    const { size, goal, message, mobile } = req.body;
+
+    if (!name || !email || !company) {
+        return res.status(400).json({ message: 'Name, Email, and Company are required.' });
+    }
+
+    // First, try inserting with mobile_number; if that fails, retry without it
+    const insertPayload = {
+        full_name: name,
+        email: email,
+        company: company,
+        size: size,
+        goal: goal,
+        message: message,
+        status: 'New',
+        source: 'Enterprise Page'
+    };
+
+    try {
+        // Attempt insert with mobile_number
+        const { data, error } = await supabase
+            .from('leads')
+            .insert([{ ...insertPayload, mobile_number: mobile }])
+            .select();
+
+        if (error && error.code === 'PGRST204') {
+            // mobile_number column not yet in schema — retry without it
+            console.warn('[LEADS] mobile_number column missing in Supabase. Run: ALTER TABLE leads ADD COLUMN mobile_number TEXT');
+            const { data: data2, error: error2 } = await supabase
+                .from('leads')
+                .insert([insertPayload])
+                .select();
+            if (error2) throw error2;
+        } else if (error) {
+            throw error;
+        }
+
+        res.status(201).json({ message: 'Proposal request received! Our team will contact you shortly.' });
+    } catch (err) {
+        console.error('Lead Submission Error:', err);
+        res.status(500).json({ message: 'Failed to submit inquiry. Please try again.' });
+    }
+});
+
+// Admin: Get all leads
+app.get('/api/leads', protect, admin, async (req, res) => {
+    try {
+        const { data, error } = await supabase
+            .from('leads')
+            .select('*')
+            .order('created_at', { ascending: false });
+
+        if (error) throw error;
+        res.json(data);
+    } catch (err) {
+        console.error('Error fetching leads:', err);
+        res.status(500).json({ message: 'Failed to fetch leads' });
+    }
+});
+
+// Admin: Update lead status
+app.put('/api/leads/:id', protect, admin, async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    try {
+        const { data, error } = await supabase
+            .from('leads')
+            .update({ status })
+            .eq('id', id)
+            .select()
+            .single();
+
+        if (error) throw error;
+        res.json(data);
+    } catch (err) {
+        console.error('Error updating lead status:', err);
+        res.status(500).json({ message: 'Failed to update lead status' });
+    }
+});
+
+// Admin: Full update of a lead (all fields)
+app.put('/api/leads/:id/edit', protect, admin, async (req, res) => {
+    const { id } = req.params;
+    const { full_name, email, company, size, goal, message, mobile_number, status } = req.body;
+
+    try {
+        const updatePayload = {};
+        if (full_name !== undefined) updatePayload.full_name = full_name;
+        if (email !== undefined) updatePayload.email = email;
+        if (company !== undefined) updatePayload.company = company;
+        if (size !== undefined) updatePayload.size = size;
+        if (goal !== undefined) updatePayload.goal = goal;
+        if (message !== undefined) updatePayload.message = message;
+        if (mobile_number !== undefined) updatePayload.mobile_number = mobile_number;
+        if (status !== undefined) updatePayload.status = status;
+
+        const { data, error } = await supabase
+            .from('leads')
+            .update(updatePayload)
+            .eq('id', id)
+            .select()
+            .single();
+
+        if (error) throw error;
+        res.json(data);
+    } catch (err) {
+        console.error('Error editing lead:', err);
+        res.status(500).json({ message: 'Failed to edit lead' });
+    }
+});
+
+// Admin: Delete a lead
+app.delete('/api/leads/:id', protect, admin, async (req, res) => {
+    const { id } = req.params;
+    try {
+        const { error } = await supabase
+            .from('leads')
+            .delete()
+            .eq('id', id);
+
+        if (error) throw error;
+        res.json({ message: 'Lead deleted successfully' });
+    } catch (err) {
+        console.error('Error deleting lead:', err);
+        res.status(500).json({ message: 'Failed to delete lead' });
+    }
+});
+
+// Admin: Edit a team subscription by userId + enrollment index
+app.put('/api/admin/team-subscriptions/:userId/:enrollmentIdx', protect, admin, async (req, res) => {
+    const { userId, enrollmentIdx } = req.params;
+    const idx = parseInt(enrollmentIdx, 10);
+    const { name, email, phone, seatCount, amountPaid } = req.body;
+
+    try {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('enrolled_courses')
+            .eq('id', userId)
+            .single();
+
+        if (fetchError || !user) return res.status(404).json({ message: 'User not found' });
+
+        const enrolledCourses = user.enrolled_courses || [];
+        const teamEnrollments = enrolledCourses.filter(e => e.planType === 'Team');
+
+        if (idx < 0 || idx >= teamEnrollments.length) {
+            return res.status(400).json({ message: 'Invalid enrollment index' });
+        }
+
+        // Find the actual index in the full array
+        let teamCount = 0;
+        let actualIdx = -1;
+        for (let i = 0; i < enrolledCourses.length; i++) {
+            if (enrolledCourses[i].planType === 'Team') {
+                if (teamCount === idx) { actualIdx = i; break; }
+                teamCount++;
+            }
+        }
+
+        if (actualIdx === -1) return res.status(404).json({ message: 'Subscription not found' });
+
+        // Apply updates
+        const enrollment = enrolledCourses[actualIdx];
+
+        if (name !== undefined || email !== undefined || phone !== undefined) {
+            enrollment.contactDetails = {
+                ...(enrollment.contactDetails || {}),
+                ...(name !== undefined ? { name } : {}),
+                ...(email !== undefined ? { email } : {}),
+                ...(phone !== undefined ? { phone } : {})
+            };
+        }
+        if (seatCount !== undefined) enrollment.seatCount = Number(seatCount);
+        if (amountPaid !== undefined) enrollment.amountPaid = Number(amountPaid);
+
+        enrolledCourses[actualIdx] = enrollment;
+
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ enrolled_courses: enrolledCourses })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
+        res.json({ message: 'Team subscription updated successfully', enrollment });
+    } catch (err) {
+        console.error('Error updating team subscription:', err);
+        res.status(500).json({ message: 'Failed to update team subscription' });
+    }
+});
+
+// Admin: Delete a team subscription by userId + enrollment index
+app.delete('/api/admin/team-subscriptions/:userId/:enrollmentIdx', protect, admin, async (req, res) => {
+    const { userId, enrollmentIdx } = req.params;
+    const idx = parseInt(enrollmentIdx, 10);
+
+    try {
+        const { data: user, error: fetchError } = await supabase
+            .from('profiles')
+            .select('enrolled_courses')
+            .eq('id', userId)
+            .single();
+
+        if (fetchError || !user) return res.status(404).json({ message: 'User not found' });
+
+        const enrolledCourses = user.enrolled_courses || [];
+        // Find team enrollments for this user
+        const teamEnrollments = enrolledCourses.filter(e => e.planType === 'Team');
+
+        if (idx < 0 || idx >= teamEnrollments.length) {
+            return res.status(400).json({ message: 'Invalid enrollment index' });
+        }
+
+        // Find the actual index in the full array
+        let teamCount = 0;
+        let actualIdx = -1;
+        for (let i = 0; i < enrolledCourses.length; i++) {
+            if (enrolledCourses[i].planType === 'Team') {
+                if (teamCount === idx) { actualIdx = i; break; }
+                teamCount++;
+            }
+        }
+
+        if (actualIdx === -1) return res.status(404).json({ message: 'Subscription not found' });
+
+        enrolledCourses.splice(actualIdx, 1);
+
+        const { error: updateError } = await supabase
+            .from('profiles')
+            .update({ enrolled_courses: enrolledCourses })
+            .eq('id', userId);
+
+        if (updateError) throw updateError;
+        res.json({ message: 'Team subscription removed successfully' });
+    } catch (err) {
+        console.error('Error deleting team subscription:', err);
+        res.status(500).json({ message: 'Failed to delete team subscription' });
+    }
+});
+
+
+app.post('/api/enroll', protect, async (req, res) => {
+    const { userId, courseId, planType } = req.body;
+
+    if (!userId || (!courseId && planType !== 'Team')) {
+        return res.status(400).json({ message: 'User ID and Course ID are required (or valid Business Plan Type).' });
     }
 
     // Authorization check: Admin can enroll anyone, Students can only enroll themselves
@@ -1097,42 +1395,50 @@ app.post('/api/enroll', protect, async (req, res) => {
 
         const enrolledCourses = user.enrolled_courses || [];
 
-        const isEnrolled = enrolledCourses.some(enrollment =>
-            (enrollment.course && enrollment.course === courseId) &&
-            (enrollment.enrollmentType === req.body.enrollmentType || enrollment.enrollmentType === 'live')
-        );
+        const isEnrolled = enrolledCourses.some(enrollment => {
+            if (planType === 'Team' && enrollment.planType === 'Team') return true;
+            return (enrollment.course && enrollment.course === courseId);
+        });
 
         if (isEnrolled) {
             return res.status(400).json({ message: 'User already enrolled in this course type.' });
         }
 
-        // Fetch course details from Supabase
-        const { data: course, error: courseError } = await supabase
-            .from('courses')
-            .select('*')
-            .eq('id', courseId)
-            .single();
+        let course = null;
+        if (courseId) {
+            const { data: fetchCourse, error: courseError } = await supabase
+                .from('courses')
+                .select('*')
+                .eq('id', courseId)
+                .single();
 
-        if (courseError || !course) {
-            return res.status(404).json({ message: 'Course not found' });
+            if (courseError || !fetchCourse) {
+                return res.status(404).json({ message: 'Course not found' });
+            }
+            course = fetchCourse;
         }
 
         let finalAmountPaid = 0;
         if (req.body.amountPaid !== undefined) {
             finalAmountPaid = req.body.amountPaid;
-        } else {
+        } else if (course) {
             const priceString = req.body.enrollmentType === 'live' ? (course.live_price || course.price) : course.price;
             finalAmountPaid = parseFloat(priceString?.replace(/[^0-9.]/g, '') || '0') || 0;
         }
 
         let expiryDate = null;
-        if (course.validity) {
+        if (course && course.validity) {
             const validityDays = Number(course.validity);
             if (!isNaN(validityDays) && validityDays > 0) {
                 const date = new Date();
                 date.setDate(date.getDate() + validityDays);
                 expiryDate = date;
             }
+        } else if (planType === 'Team') {
+            // Default 1 year for team subscriptions
+            const date = new Date();
+            date.setFullYear(date.getFullYear() + 1);
+            expiryDate = date;
         }
 
         const newEnrollment = {
@@ -1142,6 +1448,10 @@ app.post('/api/enroll', protect, async (req, res) => {
             certificateStatus: 'Not Started',
             amountPaid: finalAmountPaid,
             enrollmentType: req.body.enrollmentType || 'recorded',
+            planType: req.body.planType || 'Individual',
+            seatCount: req.body.seatCount || 1,
+            isSubscription: req.body.isSubscription || false,
+            contactDetails: req.body.contactDetails || null,
             enrolledAt: new Date(),
             expiryDate: expiryDate
         };
@@ -1156,6 +1466,30 @@ app.post('/api/enroll', protect, async (req, res) => {
             .eq('id', userId);
 
         if (updateError) throw updateError;
+
+        // NEW: Mirror Team Subscription to dedicated table for visibility in Supabase Table Editor
+        if (req.body.planType === 'Team') {
+            try {
+                const contact = req.body.contactDetails || {};
+                const { error: teamLogErr } = await supabase
+                    .from('team_subscriptions')
+                    .insert([{
+                        user_id: userId,
+                        full_name: contact.name || 'Unknown',
+                        email: contact.email || 'Unknown',
+                        phone: contact.phone || '',
+                        amount_paid: finalAmountPaid,
+                        seat_count: req.body.seatCount || 1,
+                        plan_type: 'Team',
+                        course_id: courseId
+                    }]);
+                
+                if (teamLogErr) console.error('[ENROLL] Supabase Team Log Error:', teamLogErr.message);
+                else console.log(`[ENROLL] Team Subscription logged for ${userId}`);
+            } catch (supaErr) {
+                console.error('[ENROLL] Critical Team Log Error:', supaErr);
+            }
+        }
 
         // Populate updated list for response
         const populatedList = await populateEnrolledCourses(updatedEnrolledCourses);
@@ -1353,6 +1687,132 @@ app.get('/api/users/:id', protect, async (req, res) => {
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
+});
+
+// Lead Routes for Enterprise
+app.post('/api/leads', async (req, res) => {
+    try {
+        const lead = new Lead(req.body);
+        await lead.save();
+
+        // Mirror to Supabase leads table
+        try {
+            const { error: supaErr } = await supabase.from('leads').insert([{
+                ...req.body,
+                mobile_number: req.body.mobile, // Explicit mapping for Supabase
+                created_at: new Date()
+            }]);
+            if (supaErr) console.error('Supabase mirror error:', supaErr);
+        } catch (supaErr) {
+            console.error('Supabase mirror error (exception):', supaErr);
+            // Don't fail the primary request
+        }
+
+        res.status(201).json({ message: 'Inquiry received successfully', lead });
+    } catch (error) {
+        console.error('Lead error:', error);
+        res.status(500).json({ message: 'Error processing inquiry' });
+    }
+});
+
+app.get('/api/leads', protect, admin, async (req, res) => {
+    try {
+        const leads = await Lead.find().sort({ createdAt: -1 });
+        res.json(leads);
+    } catch (error) {
+        res.status(500).json({ message: 'Error fetching leads' });
+    }
+});
+
+// Update lead status
+app.put('/api/leads/:id', protect, admin, async (req, res) => {
+    try {
+        const lead = await Lead.findByIdAndUpdate(req.params.id, req.body, { new: true });
+        res.json(lead);
+    } catch (error) {
+        res.status(500).json({ message: 'Error updating lead' });
+    }
+});
+
+// Helper route to get all business enrollments
+app.get('/api/admin/business-enrollments', protect, admin, async (req, res) => {
+    try {
+        const { data: users, error } = await supabase
+            .from('profiles')
+            .select('*');
+
+        if (error) throw error;
+
+        const businessEnrollments = users.flatMap(user => 
+            (user.enrolled_courses || [])
+                .filter(e => e.planType === 'Team' || e.isSubscription)
+                .map(e => ({
+                    ...e,
+                    userId: user.id,
+                    userName: user.full_name,
+                    userEmail: user.email
+                }))
+        ).sort((a, b) => new Date(b.enrolledAt) - new Date(a.enrolledAt));
+
+        res.json(businessEnrollments);
+    } catch (error) {
+        console.error('Error fetching business enrollments:', error);
+        res.status(500).json({ message: 'Error fetching enrollments' });
+    }
+});
+
+// Migration Route: Sync existing Team Enrollments to team_subscriptions table
+app.get('/api/admin/migrate-team-subs', protect, admin, async (req, res) => {
+    try {
+        const { data: users, error } = await supabase.from('profiles').select('*');
+        if (error) throw error;
+
+        let migratedCount = 0;
+        for (const user of users) {
+            const teamSubs = (user.enrolled_courses || []).filter(e => e.planType === 'Team');
+            
+            for (const sub of teamSubs) {
+                // Check if already exists to avoid duplicates
+                const { data: existing } = await supabase
+                    .from('team_subscriptions')
+                    .select('id')
+                    .eq('user_id', user.id)
+                    .eq('enrolled_at', sub.enrolledAt)
+                    .maybeSingle();
+
+                if (!existing) {
+                    const contact = sub.contactDetails || {};
+                    await supabase.from('team_subscriptions').insert([{
+                        user_id: user.id,
+                        full_name: contact.name || user.full_name || 'System Migrated',
+                        email: contact.email || user.email || 'unknown@system.com',
+                        phone: contact.phone || user.mobile || '',
+                        amount_paid: sub.amountPaid || 0,
+                        seat_count: sub.seatCount || 1,
+                        plan_type: 'Team',
+                        enrolled_at: sub.enrolledAt || new Date()
+                    }]);
+                    migratedCount++;
+                }
+            }
+        }
+
+        res.json({ message: `Migration complete. ${migratedCount} records sync'd.` });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+    if (err && err.name === 'MulterError') {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(400).json({ message: 'File is too large. Maximum size is 5MB.' });
+        }
+        return res.status(400).json({ message: err.message });
+    }
+    console.error('Unhandled Error:', err);
+    res.status(500).json({ message: 'Internal Server Error' });
 });
 
 app.listen(PORT, () => {

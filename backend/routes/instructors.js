@@ -6,10 +6,23 @@ const { protect, admin } = require('../middleware/auth');
 // Initialize Supabase
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
-const supabase = createClient(supabaseUrl, supabaseKey);
+
+let supabase = null;
+if (supabaseUrl && supabaseKey) {
+    try {
+        supabase = createClient(supabaseUrl, supabaseKey);
+    } catch (err) {
+        console.error('❌ Failed to initialize Supabase client in instructors routes:', err.message);
+    }
+} else {
+    console.warn('⚠️ SUPABASE_URL or SUPABASE_KEY missing. Instructors routes will be disabled.');
+}
 
 // GET all instructors
 router.get('/', async (req, res) => {
+    if (!supabase) {
+        return res.status(503).json({ message: 'Instructors service unavailable' });
+    }
     try {
         const { data: instructors, error } = await supabase
             .from('instructors')

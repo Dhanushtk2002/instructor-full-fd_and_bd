@@ -7,7 +7,17 @@ const Achievement = require('../models/Achievement');
 // Initialize Supabase
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
-const supabase = createClient(supabaseUrl, supabaseKey);
+
+let supabase = null;
+if (supabaseUrl && supabaseKey) {
+    try {
+        supabase = createClient(supabaseUrl, supabaseKey);
+    } catch (err) {
+        console.error('❌ Failed to initialize Supabase client in gamification routes:', err.message);
+    }
+} else {
+    console.warn('⚠️ SUPABASE_URL or SUPABASE_KEY missing. Gamification routes will be limited.');
+}
 
 // Helper: Truncate date to day
 const truncateDate = (date) => {
@@ -19,6 +29,11 @@ const truncateDate = (date) => {
 // Log activity and update streak
 router.post('/log-activity', async (req, res) => {
     const { email, type, metadata } = req.body;
+    
+    if (!supabase) {
+        return res.status(503).json({ message: 'Gamification service currently unavailable' });
+    }
+
     try {
         const { data: user, error: fetchError } = await supabase
             .from('profiles')

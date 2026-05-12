@@ -329,7 +329,7 @@ const CoursePage = () => {
 
                         const sections = [];
                         const usedCourseIds = new Set();
-                        const publishedCourses = allCourses.filter(c => c.status === 'Published');
+                        const publishedCourses = allCourses.filter(c => c.status === 'Published' && c.planType !== 'Team');
 
                         // Sort Function
                         const sortCourses = (a, b) => {
@@ -728,10 +728,15 @@ const CoursePage = () => {
                             <div className="bg-[#0a0f1a] border border-white/10 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden backdrop-blur-md">
 
                                 {/* Preview Video Logic */}
-                                {previewUrl ? (
-                                    <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="block relative aspect-video group cursor-pointer overflow-hidden">
+                                {previewUrl || selectedCourse.videoLink ? (
+                                    <a 
+                                        href={previewUrl || selectedCourse.videoLink} 
+                                        target="_blank" 
+                                        rel="noopener noreferrer" 
+                                        className="block relative aspect-video group cursor-pointer overflow-hidden"
+                                    >
                                         <img
-                                            src="https://images.unsplash.com/photo-1587620962725-abab7fe55159?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80"
+                                            src={selectedCourse.thumbnail || "https://images.unsplash.com/photo-1587620962725-abab7fe55159?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80"}
                                             alt="Course Preview"
                                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                                         />
@@ -741,23 +746,20 @@ const CoursePage = () => {
                                             </div>
                                         </div>
                                         <div className="absolute bottom-4 left-0 w-full text-center">
-                                            <span className="text-white font-bold text-sm drop-shadow-md">Watch Preview</span>
+                                            <span className="text-white font-bold text-sm drop-shadow-md">
+                                                {previewUrl ? "Watch Preview" : "Preview this course"}
+                                            </span>
                                         </div>
                                     </a>
                                 ) : (
-                                    <div className="relative aspect-video group cursor-pointer overflow-hidden">
+                                    <div className="relative aspect-video overflow-hidden">
                                         <img
-                                            src="https://images.unsplash.com/photo-1587620962725-abab7fe55159?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80"
+                                            src={selectedCourse.thumbnail || "https://images.unsplash.com/photo-1587620962725-abab7fe55159?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80"}
                                             alt="Course Preview"
-                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                            className="w-full h-full object-cover opacity-50"
                                         />
-                                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center group-hover:bg-black/30 transition-colors">
-                                            <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center pl-1 shadow-[0_0_30px_rgba(255,255,255,0.3)] group-hover:scale-110 transition-transform">
-                                                <Play size={32} fill="black" className="text-black" />
-                                            </div>
-                                        </div>
-                                        <div className="absolute bottom-4 left-0 w-full text-center">
-                                            <span className="text-white font-bold text-sm drop-shadow-md">Preview this course</span>
+                                        <div className="absolute inset-0 flex items-center justify-center">
+                                            <span className="text-gray-500 font-medium text-sm">No preview available</span>
                                         </div>
                                     </div>
                                 )}
@@ -803,16 +805,25 @@ const CoursePage = () => {
                                         ) : (
                                             <div className="w-full space-y-3">
                                                 <button
-                                                    onClick={() => {
+                                                    onClick={async () => {
                                                         if (!user) {
                                                             router.push('/register');
                                                             return;
                                                         }
-                                                        router.push(`/payment?courseId=${courseData.id || courseData._id}`);
+                                                        
+                                                        const isTeamMember = user.enrolledCourses?.some(e => e.planType === 'Team');
+                                                        const isTeamEligible = selectedCourse.planType === 'Team' || selectedCourse.planType === 'Both';
+                                                        if (isTeamMember && isTeamEligible) {
+                                                            // For team members, enroll for free and go to classroom
+                                                            await handleEnroll(); 
+                                                            router.push(`/classroom?courseId=${selectedCourse.id || selectedCourse._id}`);
+                                                        } else {
+                                                            router.push(`/payment?courseId=${selectedCourse.id || selectedCourse._id}`);
+                                                        }
                                                     }}
                                                     className="w-full bg-[#A3D861] hover:bg-[#A3D861]/90 text-black font-black text-lg py-3 rounded-xl transition-all shadow-[0_4px_14px_0_rgba(163,216,97,0.39)] hover:shadow-[0_6px_20px_rgba(163,216,97,0.23)] active:scale-[0.98] cursor-pointer"
                                                 >
-                                                    Enroll Now
+                                                    {(user?.enrolledCourses?.some(e => e.planType === 'Team') && (selectedCourse.planType === 'Team' || selectedCourse.planType === 'Both')) ? 'Join with Team' : 'Enroll Now'}
                                                 </button>
                                             </div>
                                         )}

@@ -2,17 +2,23 @@ const mongoose = require('mongoose');
 
 const liveClassSchema = new mongoose.Schema({
     title: { type: String, required: true },
-    courseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Course' }, // Link to specific Course
+    courseId: { type: String }, // Flexible ID (MongoDB ObjectId or Supabase UUID)
     instructor: { type: String, required: true },
-    date: { type: String, required: true }, // Format: YYYY-MM-DD
-    time: { type: String, required: true }, // Format: HH:MM AM/PM
-    duration: { type: String, default: '1 hour' },
-    meetingLink: { type: String, required: true },
+    scheduledAt: { type: Date, required: true }, // Unified date and time
+    duration: { type: Number, default: 60 }, // Duration in minutes
+    meetingLink: { type: String, required: false }, // Optional if using internal call
+    meetingType: { 
+        type: String, 
+        enum: ['external', 'internal'], 
+        default: 'external' 
+    },
+    roomName: String, // For Jitsi internal calls
     status: {
         type: String,
         enum: ['Scheduled', 'Live', 'Completed', 'Cancelled'],
         default: 'Scheduled'
     },
+    attendance: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // Track students who joined
     description: String,
     thumbnail: String
 }, { timestamps: true });

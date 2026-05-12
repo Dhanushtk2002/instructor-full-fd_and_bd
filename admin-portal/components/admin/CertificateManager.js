@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Award, Upload, Search, User, BookOpen, Download } from 'lucide-react'; // Removed CheckCircle/AlertCircle to be safe
 import { API_URL } from '../../lib/apiConfig';
+import { supabase } from '../../lib/supabase';
 
 const CertificateManager = () => {
     const [users, setUsers] = useState([]);
@@ -74,24 +75,21 @@ const CertificateManager = () => {
     };
 
     const handleFileUpload = async (file) => {
-        const formData = new FormData();
-        formData.append('file', file);
-
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_URL}/api/upload`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
+            const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
+            const { data, error } = await supabase.storage
+                .from('course-assets')
+                .upload(fileName, file);
 
-            if (response.ok) {
-                const data = await response.json();
-                return data.url;
-            }
-            return null;
+            if (error) throw error;
+
+            const { data: { publicUrl } } = supabase.storage
+                .from('course-assets')
+                .getPublicUrl(fileName);
+
+            return publicUrl;
         } catch (error) {
-            console.error('Error uploading file:', error);
+            console.error('Supabase upload error:', error);
             return null;
         }
     };

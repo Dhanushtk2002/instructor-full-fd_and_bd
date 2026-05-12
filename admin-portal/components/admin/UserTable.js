@@ -159,8 +159,8 @@ const UserTable = ({ users, onEditUser, onDeleteUser }) => {
             </div>
 
             {/* Pagination */}
-            <div className="p-4 border-t border-white/10 flex justify-between items-center text-sm text-gray-400">
-                <div>
+            <div className="p-4 border-t border-white/10 flex flex-col sm:flex-row justify-between items-center gap-4 text-sm text-gray-400">
+                <div className="text-center sm:text-left">
                     Showing {indexOfFirstUser + 1}-{Math.min(indexOfLastUser, filteredUsers.length)} of {filteredUsers.length} users
                 </div>
                 <div className="flex gap-2">
